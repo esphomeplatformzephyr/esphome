@@ -41,6 +41,27 @@ def _revision_key(fmt: str, value: str) -> tuple[int, int, int] | int | str:
     return (parts[0], parts[1], parts[2])
 
 
+def board_extension_target(board_dir: Path) -> str | None:
+    """Return the board `board_dir/board.yml` extends (`extend:` in `board:` or a
+    `boards:` entry), or None when it also defines a board of its own. A board extension
+    adds files, such as a board.cmake declaring a runner, to a board defined elsewhere,
+    and has no devicetree of its own."""
+    try:
+        doc = yaml.safe_load((board_dir / "board.yml").read_text())
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    entries = [doc["board"]] if "board" in doc else doc.get("boards", [])
+    entries = [entry for entry in entries if isinstance(entry, dict)]
+    if any("name" in entry for entry in entries):
+        return None
+    targets = [
+        entry["extend"] for entry in entries if isinstance(entry.get("extend"), str)
+    ]
+    return targets[0] if targets else None
+
+
 def _read_revision_block(board_dir: Path) -> dict | None:
     """Return `board_dir/board.yml`'s `board: revision:` block, or None if absent/unreadable."""
     board_yml = board_dir / "board.yml"

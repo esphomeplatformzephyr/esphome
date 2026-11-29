@@ -8,6 +8,7 @@ import pytest
 
 from esphome.components.zephyr.board_revision import (
     BoardParts,
+    board_extension_target,
     declared_revisions,
     default_revision,
     parse_board_string,
@@ -278,3 +279,23 @@ def test_declared_revisions_of_other_board_yml_shapes(
 ) -> None:
     (tmp_path / "board.yml").write_text(content)
     assert declared_revisions(tmp_path) == revisions
+
+
+@pytest.mark.parametrize(
+    ("board_yml", "expected"),
+    [
+        ("board:\n  extend: xiao_stm32c5\n", "xiao_stm32c5"),
+        ("boards:\n  - extend: xiao_stm32c5\n", "xiao_stm32c5"),
+        ("boards:\n  - name: my_board\n  - extend: xiao_stm32c5\n", None),
+        ("board:\n  name: my_board\n  vendor: acme\n", None),
+        ("boards:\n  - name: my_board\n", None),
+        ("not: [a board\n", None),
+        (None, None),  # no board.yml
+    ],
+)
+def test_board_extension_target(
+    tmp_path: Path, board_yml: str | None, expected: str | None
+) -> None:
+    if board_yml is not None:
+        (tmp_path / "board.yml").write_text(board_yml)
+    assert board_extension_target(tmp_path) == expected
