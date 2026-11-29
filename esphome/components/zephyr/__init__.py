@@ -18,7 +18,7 @@ from esphome.const import (
     KEY_TARGET_PLATFORM,
     Toolchain,
 )
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import CORE, CoroPriority, EsphomeError, coroutine_with_priority
 from esphome.core.config import BOARD_MAX_LENGTH, debug_scheduler_enabled
 from esphome.helpers import copy_file_if_changed, write_file_if_changed
 from esphome.types import ConfigType
@@ -605,3 +605,75 @@ def copy_files() -> None:
         # can't reuse stale configure results (the native sdk-nrf toolchain
         # rebuilds pristine when the cache is missing).
         clean_cmake_cache()
+
+
+async def zephyr_toolchain_to_code(
+    config: ConfigType, variant_module: ModuleType
+) -> None:
+    """Code generation of a platform building a Zephyr variant, whose module is
+    `variant_module`."""
+    # deferred: the variants module imports this one
+    from .framework import install_workspace_and_toolchain
+
+    # Code generation reads the board's devicetree from the workspace; the compile
+    # installs again for projects components ask for later
+    install_workspace_and_toolchain()
+
+    # Before zephyr_to_code: its weak 2048 is too small for these builds
+    zephyr_add_prj_conf("MAIN_STACK_SIZE", 4096, required=False)
+    zephyr_to_code(config)
+    if (family := zephyr_variant_family_module()) is not None:
+        family.to_code(config)
+    variant_module.to_code(config)
+
+
+def run_compile(args: object, config: ConfigType) -> bool:
+    """Build a platform's Zephyr variant with west."""
+    # deferred: the variants module imports this one
+    from esphome.build_helpers.ccache import resolve_ccache_path
+    from esphome.build_helpers.idedata import warn_if_idedata_missing
+    from esphome.framework_helpers import run_command_ok
+
+    from .build_zephyr import (
+        clean_changed_build,
+        generate_cmake_lists,
+        west_build_command,
+    )
+    from .framework import (
+        build_workspace,
+        check_and_install,
+        get_build_env,
+        get_build_paths,
+        install_toolchain,
+    )
+    from .toolchain import get_idedata
+
+    variant = zephyr_variant()
+    manifest, version = build_workspace()
+    # Again, for projects components asked for after code generation
+    check_and_install(manifest, version, zephyr_additional_framework_projects())
+    python_executable, framework_path = get_build_paths(manifest, version)
+    env = get_build_env(
+        python_executable,
+        framework_path,
+        install_toolchain(framework_path, variant.toolchain),
+        resolve_ccache_path(),
+    )
+
+    build_dir = CORE.relative_build_path(".west_build")
+    clean_changed_build(build_dir, generate_cmake_lists("Zephyr", False))
+    west_cmd = west_build_command(
+        python_executable,
+        zephyr_data()["board"],
+        build_dir,
+        CORE.relative_build_path("zephyr"),
+        # Off by default on mainline; the image paths assume its layout
+        sysbuild=True,
+    )
+    if not run_command_ok(
+        west_cmd, env=env, stream_output=True, cwd=str(framework_path)
+    ):
+        raise EsphomeError("Zephyr native build failed")
+
+    warn_if_idedata_missing(get_idedata)
+    return True
