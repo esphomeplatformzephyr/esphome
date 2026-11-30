@@ -317,7 +317,18 @@ CONFIG_SCHEMA = cv.All(
 def _final_validate(config: ConfigType) -> None:
     full_config = fv.full_config.get()[DOMAIN]
     if CORE.using_zephyr and len(full_config) > 1:
-        raise cv.Invalid("Second i2c is not implemented on Zephyr yet")
+        if CORE.is_nrf52:
+            raise cv.Invalid("Second i2c is not implemented on nRF52 yet")
+        # Without an override every bus resolves to the board's default controller
+        labels = [conf.get(CONF_DTS_NODE_OVERRIDE) for conf in full_config]
+        if None in labels:
+            raise cv.Invalid(
+                f"'{CONF_DTS_NODE_OVERRIDE}' is required on every bus when more than one i2c is configured on Zephyr"
+            )
+        if len(set(labels)) != len(labels):
+            raise cv.Invalid(
+                f"Multiple I2C buses use the same '{CONF_DTS_NODE_OVERRIDE}' controller"
+            )
     if CORE.is_rp2:
         if len(full_config) > 2:
             raise cv.Invalid(
