@@ -28,7 +28,11 @@ def stm32c5_config(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def install() -> Iterator[MagicMock]:
-    with patch.object(framework, "install_workspace_and_toolchain") as mock:
+    # The jobs code generation schedules are not run here, so none are scheduled
+    with (
+        patch.object(framework, "install_workspace_and_toolchain") as mock,
+        patch.object(CORE, "add_job"),
+    ):
         yield mock
 
 
