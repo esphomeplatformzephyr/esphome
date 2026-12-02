@@ -27,8 +27,10 @@ from esphome.components.zephyr.dts_lookup import (
     _DtsReadError,
     _get_edt,
     _load_edtlib,
+    get_console_uart_label,
     get_rng_node_label,
     get_watchdog_node_label,
+    resolve_uart_node_label,
 )
 from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
 from esphome.core import CORE, EsphomeError
@@ -925,3 +927,66 @@ def test_watchdog_node_label_unlabeled_alias(
         f"which is disabled and has no label to enable it by; using {instead} instead"
     )
     assert [r.getMessage() for r in caplog.records] == [message]
+
+
+def _console(node: _FakeNode | None) -> dict[str, _FakeNode]:
+    return {} if node is None else {"zephyr,console": node}
+
+
+@pytest.mark.parametrize(
+    ("console", "expected"),
+    [(_uart("usart2"), "usart2"), (_FakeNode([], []), None), (None, None)],
+)
+def test_console_uart_label(
+    board_edt: Callable[..., _FakeEdt],
+    console: _FakeNode | None,
+    expected: str | None,
+) -> None:
+    board_edt([], _console(console))
+    assert get_console_uart_label("nucleo_c5a3zg") == expected
+
+
+@pytest.mark.parametrize(
+    ("console", "labels"),
+    [
+        # UART0 is the console whatever its name
+        (_uart("usart2"), ["usart2", "lpuart1", "usart1"]),
+        # No console, or one without a label: every UART from UART0
+        (None, ["lpuart1", "usart2", "usart1"]),
+        (_FakeNode([], []), ["lpuart1", "usart2", "usart1"]),
+    ],
+)
+def test_resolve_uart_node_label(
+    board_edt: Callable[..., _FakeEdt], console: _FakeNode | None, labels: list[str]
+) -> None:
+    """After the console, the UARTs by label, enabled ones first."""
+    edt = board_edt(
+        [_uart("usart1", "disabled"), _uart("usart2"), _uart("lpuart1")],
+        _console(console),
+    )
+    for _ in range(2):
+        assert [
+            resolve_uart_node_label("nucleo_c5a3zg", f"UART{i}") for i in range(3)
+        ] == labels
+    # The UART map is worked out once
+    assert edt.scans == 1
+
+
+def test_resolve_uart_node_label_rejects_a_missing_uart(
+    board_edt: Callable[..., _FakeEdt],
+) -> None:
+    console = _uart("usart2")
+    board_edt([console, _uart("lpuart1")], _console(console))
+    with pytest.raises(
+        EsphomeError,
+        match=r"no 'UART2': its devicetree has 2 UART\(s\): UART0=usart2, UART1=lpuart1$",
+    ):
+        resolve_uart_node_label("nucleo_c5a3zg", "UART2")
+
+
+def test_resolve_uart_node_label_on_a_board_without_uarts(
+    board_edt: Callable[..., _FakeEdt],
+) -> None:
+    board_edt([])
+    with pytest.raises(EsphomeError, match=r"0 UART\(s\): none$"):
+        resolve_uart_node_label("nucleo_c5a3zg", "UART0")

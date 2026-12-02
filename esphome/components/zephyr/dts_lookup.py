@@ -452,3 +452,44 @@ def _find_watchdog(board: str) -> tuple[str | None, bool]:
             label or "no watchdog",
         )
     return label, False
+
+
+def get_console_uart_label(board: str) -> str | None:
+    """The label of the board's ``zephyr,console`` UART, which is UART0, or None."""
+    node = _get_edt(board).chosen_node("zephyr,console")
+    if node is None or not node.labels:
+        return None
+    return node.labels[0]
+
+
+def get_uart_controller_labels(board: str) -> list[str]:
+    """The board's UART labels, enabled ones first."""
+    return _bus_node_labels(board, "uart")
+
+
+def _discover_uart_node_labels(board: str) -> dict[str, str]:
+    """UART0, UART1, ... mapped to the board's labels: the console first, if it has
+    one, then the others by label, enabled ones first. These are not the hardware
+    numbers and can shift when a board file enables another UART."""
+
+    def build() -> dict[str, str]:
+        labels = get_uart_controller_labels(board)
+        if (console := get_console_uart_label(board)) is not None:
+            labels = [console] + [label for label in labels if label != console]
+        return {f"UART{i}": label for i, label in enumerate(labels)}
+
+    return _cached_for_board(board, "uart_map", build)
+
+
+def resolve_uart_node_label(board: str, hw_uart: str) -> str:
+    """The devicetree label of ``hw_uart`` ("UART0", "UART1", ...) on ``board``.
+    Runs during code generation, so it raises EsphomeError."""
+    mapping = _discover_uart_node_labels(board)
+    if (label := mapping.get(hw_uart)) is None:
+        raise EsphomeError(
+            f"Board '{board}' has no '{hw_uart}': its devicetree has "
+            f"{len(mapping)} UART(s): "
+            f"{', '.join(f'{k}={v}' for k, v in mapping.items()) or 'none'}"
+        )
+    _LOGGER.info("%s on board '%s' is %s", hw_uart, board, label)
+    return label
