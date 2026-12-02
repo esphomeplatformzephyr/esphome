@@ -28,6 +28,7 @@ from esphome.components.zephyr.dts_lookup import (
     _get_edt,
     _load_edtlib,
     get_rng_node_label,
+    get_watchdog_node_label,
 )
 from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
 from esphome.core import CORE, EsphomeError
@@ -655,12 +656,16 @@ class _FakeNode:
         status: str = "okay",
         path: str = "/soc/serial@40004400",
         compats: list[str] | None = None,
+        aliases: list[str] | None = None,
+        binding_path: str | None = None,
     ) -> None:
         self.labels = labels
         self.buses = buses
         self.status = status
         self.path = path
         self.compats = compats or []
+        self.aliases = aliases or []
+        self.binding_path = binding_path
 
 
 class _FakeEdt:
@@ -813,3 +818,110 @@ def test_rng_node_label_from_zephyr_entropy(
 ) -> None:
     board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
     assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+
+
+_WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml"
+
+
+@pytest.mark.parametrize(
+    ("nodes", "expected"),
+    [
+        # The board already aliases watchdog0 to an enabled node
+        ([_FakeNode(["wdt0"], [], aliases=["watchdog0"])], ("wdt0", True)),
+        ([_FakeNode([], [], aliases=["watchdog0"])], (None, True)),
+        # STM32 shape: a watchdog node exists, found by its binding, but nothing
+        # aliases it
+        (
+            [
+                _FakeNode(
+                    ["uart0"], [], binding_path="/zephyr/dts/bindings/serial/x.yaml"
+                ),
+                _FakeNode([], [], binding_path=_WDT_BINDING),
+                _FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
+            ],
+            ("wwdg", False),
+        ),
+        # An alias on a disabled node doesn't count as working
+        (
+            [
+                _FakeNode(
+                    ["wwdg"],
+                    [],
+                    status="disabled",
+                    aliases=["watchdog0"],
+                    binding_path=_WDT_BINDING,
+                )
+            ],
+            ("wwdg", False),
+        ),
+        # The board's alias wins over a guess even when its node is disabled
+        (
+            [
+                _FakeNode(["wdt30"], [], status="disabled", binding_path=_WDT_BINDING),
+                _FakeNode(
+                    ["wdt31"],
+                    [],
+                    status="disabled",
+                    aliases=["watchdog0"],
+                    binding_path=_WDT_BINDING,
+                ),
+            ],
+            ("wdt31", False),
+        ),
+        # Without an alias, an enabled watchdog before a disabled one listed first
+        (
+            [
+                _FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
+                _FakeNode(["iwdg"], [], binding_path=_WDT_BINDING),
+            ],
+            ("iwdg", False),
+        ),
+        ([_FakeNode(["uart0"], [])], (None, False)),
+    ],
+)
+def test_watchdog_node_label(
+    board_edt: Callable[..., _FakeEdt],
+    nodes: list[_FakeNode],
+    expected: tuple[str | None, bool],
+) -> None:
+    edt = board_edt(nodes)
+    assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    scans = edt.scans
+    # Read once per board
+    assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    assert edt.scans == scans
+
+
+@pytest.mark.parametrize(
+    ("others", "expected", "instead"),
+    [
+        ([_FakeNode(["iwdg"], [], binding_path=_WDT_BINDING)], "iwdg", "iwdg"),
+        ([], None, "no watchdog"),
+    ],
+)
+def test_watchdog_node_label_unlabeled_alias(
+    board_edt: Callable[..., _FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    others: list[_FakeNode],
+    expected: str | None,
+    instead: str,
+) -> None:
+    """A disabled aliased node without a label can't be enabled: the guess, with a warning."""
+    aliased = _FakeNode(
+        [],
+        [],
+        status="disabled",
+        aliases=["watchdog0"],
+        binding_path=_WDT_BINDING,
+        path="/soc/watchdog@40003000",
+    )
+    board_edt([aliased, *others])
+    with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
+        # Warns once however often it is asked
+        for _ in range(2):
+            assert get_watchdog_node_label("nucleo_c5a3zg") == (expected, False)
+    message = (
+        "Board 'nucleo_c5a3zg': its watchdog0 alias names /soc/watchdog@40003000, "
+        f"which is disabled and has no label to enable it by; using {instead} instead"
+    )
+    assert [r.getMessage() for r in caplog.records] == [message]

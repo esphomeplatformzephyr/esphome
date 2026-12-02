@@ -409,3 +409,46 @@ def get_rng_node_label(board: str, compat: str) -> str | None:
     if node is not None and node.labels:
         return node.labels[0]
     return _find_node_label_by_compat(board, compat)
+
+
+def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
+    """``(label, already_working)`` for the board's watchdog: the node its watchdog0
+    alias names, even if disabled, or else a node whose binding is in Zephyr's
+    bindings/watchdog/ folder, enabled ones first. already_working is True when the
+    aliased node is enabled. A disabled aliased node without a label can't be
+    enabled, so the guess replaces it with a warning. The label is None when the
+    board has no watchdog node to use, which a caller that turns the watchdog on
+    must report. Read once per board."""
+    return _cached_for_board(board, "watchdog", lambda: _find_watchdog(board))
+
+
+def _find_watchdog(board: str) -> tuple[str | None, bool]:
+    edt = _get_edt(board)
+    aliased = None
+    for node in edt.nodes:
+        if "watchdog0" in node.aliases:
+            if node.status == "okay":
+                return (node.labels[0] if node.labels else None), True
+            aliased = node
+    # The board's own choice, though disabled, before any guess
+    if aliased is not None and aliased.labels:
+        return aliased.labels[0], False
+    watchdogs = [
+        node
+        for node in edt.nodes
+        if node.binding_path
+        and Path(node.binding_path).parent.name == "watchdog"
+        and node.labels
+    ]
+    # Enabled ones first; sort() keeps devicetree order otherwise
+    watchdogs.sort(key=lambda node: node.status != "okay")
+    label = watchdogs[0].labels[0] if watchdogs else None
+    if aliased is not None:
+        _LOGGER.warning(
+            "Board '%s': its watchdog0 alias names %s, which is disabled and has no "
+            "label to enable it by; using %s instead",
+            board,
+            aliased.path,
+            label or "no watchdog",
+        )
+    return label, False
