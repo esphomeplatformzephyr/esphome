@@ -108,7 +108,8 @@ void ZephyrUARTComponent::load_settings(bool dump_config) {
 void ZephyrUARTComponent::rx_isr(const struct device *device, void *user_data) {
   auto *self = static_cast<ZephyrUARTComponent *>(user_data);
   bool received = false;
-  while (uart_irq_update(device) > 0 && uart_irq_rx_ready(device) > 0) {
+  // uart_irq_update() returns void since Zephyr 4.5.0 and int before, so its result is not used
+  while ((uart_irq_update(device), uart_irq_rx_ready(device) > 0)) {
     uint8_t *space;
     uint32_t claimed = ring_buf_put_claim(&self->rx_ring_, &space, self->rx_buffer_size_);
     if (claimed == 0) {
