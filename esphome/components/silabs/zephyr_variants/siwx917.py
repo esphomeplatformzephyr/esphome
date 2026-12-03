@@ -121,12 +121,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # both live on the ULP GPIO domain this variant doesn't model (see above),
     # while the two HP-domain UARTs (uart0/uart1) and I2C buses (i2c0/i2c1) all
     # ship `status = "disabled"` by default with no board-level default pinctrl to
-    # fall back on. uart_node_labels is set to {} (dynamic discovery) rather than
-    # the usual {"UART0": "uart0", "UART1": "uart1"} class default -- this board's
-    # real `zephyr,console` is ulpuart, not uart0, so that static default would be
-    # wrong (confirmed live: without this override, dts_lookup.py hardcodes
-    # UART0=uart0 and warns that it doesn't match the board's actual console).
-    uart_node_labels={},
+    # fall back on.
     spi_valid_pins={
         "clk": frozenset(_SPI_CLK_MACROS),
         "mosi": frozenset(_SPI_MOSI_MACROS),

@@ -194,7 +194,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # nrf52840 layout never had one either), and move/offset don't need one.
     swap_methods=frozenset({"move", "offset"}),
     adc_ain_map=_ADC_AIN_MAP,
-    uart_node_labels={},
     pwm_node_labels=["pwm0", "pwm1", "pwm2", "pwm3"],
     uart_valid_pins={"tx": _GPIO_MATRIX_PINS, "rx": _GPIO_MATRIX_PINS},
     spi_valid_pins={
@@ -466,25 +465,12 @@ def upload_serial_dfu(host: str) -> bool:
     import serial  # noqa: PLC0415
 
     from esphome.__main__ import check_permissions  # noqa: PLC0415
-    from esphome.components.zephyr import (  # noqa: PLC0415
-        zephyr_additional_framework_projects,
-        zephyr_data,
-        zephyr_manifest,
-    )
-    from esphome.components.zephyr.framework import check_and_install as west_install  # noqa: PLC0415
+    from esphome.components.zephyr import zephyr_data, zephyr_west_install  # noqa: PLC0415
 
     package = CORE.relative_build_path(_DFU_PACKAGE)
     if not package.is_file():
         raise EsphomeError("Firmware not found. Please compile first.")
-    manifest = zephyr_manifest()
-    python_bin, _, env = west_install(
-        manifest,
-        str(CORE.framework_version),
-        zephyr_additional_framework_projects(manifest),
-        zephyr_data()["west_version"],
-        zephyr_data()["ninja_version"],
-        zephyr_data()["sdk_source"],
-    )
+    python_bin, _, env = zephyr_west_install()
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_NRF:
         return _upload_open_dfu(host, package, env)
     _ensure_nrfutil(python_bin, env)

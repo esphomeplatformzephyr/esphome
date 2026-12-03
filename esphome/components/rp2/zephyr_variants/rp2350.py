@@ -74,7 +74,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     swap_methods=frozenset({"move", "offset"}),
     gpio_port_width=30,
     adc1_channel_map=_ADC_CHANNEL_MAP,
-    uart_node_labels={},
     # Same base mux as RP2040, plus a second alternate UART function on a disjoint
     # pin set (GPIO_FUNC_UART_ALT) -- verified against the real pinctrl dt-bindings.
     uart_valid_pins_by_instance={

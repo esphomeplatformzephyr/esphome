@@ -57,7 +57,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     swap_methods=frozenset({"scratch", "move", "offset"}),
     # https://github.com/espressif/esp-idf/blob/master/components/soc/esp32c5/include/soc/adc_channel.h
     adc1_channel_map={1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5},
-    uart_node_labels={},
     uart_valid_pins={"tx": _GPIO_MATRIX_PINS, "rx": _GPIO_MATRIX_PINS},
     spi_valid_pins={
         "clk": _GPIO_MATRIX_PINS,

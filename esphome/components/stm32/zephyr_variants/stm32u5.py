@@ -75,11 +75,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # LL_IWDG_PRESCALER_1024), reload max 4095, LSI 32kHz (dts/arm/st/u5/stm32u5.dtsi):
     # 4095 x 1024 / 32000 =~ 131.04s real ceiling - let's use 60s, satisfying the generic 60s schema max.
     watchdog_max_timeout_ms=60000,
-    # Explicitly empty, not the {"UART0": "uart0", "UART1": "uart1"} default: STM32
-    # boards don't share a portable UART naming or console convention (stm32u5g9j_dk1's
-    # console is usart1, other STM32U5 boards use different instances). Empty tells
-    # resolve_uart_node_label() (dts_lookup.py) to resolve hardware_uart per board.
-    uart_node_labels={},
     die_temp_nodes=("die_temp", "adc1", "adc12_common"),
 )
 
@@ -129,7 +124,7 @@ def to_code(config: ConfigType) -> None:
     # board may not. Resolved from the board's own DTS rather than assumed, same as
     # stm32f4/stm32wb55: without this the CSPRNG choice silently falls back to the
     # insecure TEST_CSPRNG_GENERATOR instead of failing loudly.
-    rng_label = get_rng_node_label(config[CONF_BOARD])
+    rng_label = get_rng_node_label(config[CONF_BOARD], "st,stm32-rng")
     if rng_label is not None:
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
         zephyr_add_overlay(f'&{rng_label} {{ status = "okay"; }};')

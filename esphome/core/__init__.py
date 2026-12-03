@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 import logging
@@ -649,10 +650,7 @@ class EsphomeCore:
         #   class MyComponentData:
         #       feature_enabled: bool = False
         #
-        #   def _get_data() -> MyComponentData:
-        #       if DOMAIN not in CORE.data:
-        #           CORE.data[DOMAIN] = MyComponentData()
-        #       return CORE.data[DOMAIN]
+        #   _get_data = core_data_accessor(DOMAIN, MyComponentData)
         #
         # The first key should always be the component domain name (DOMAIN constant).
         self.data = {}
@@ -1235,8 +1233,8 @@ class EsphomeCore:
             or self.using_toolchain_sdk_nrf
             or self.using_toolchain_zephyr
         ):
-            # The native ESP-IDF, nRF52 and Zephyr build generators do not
-            # consume build_unflags
+            # The native ESP-IDF, nRF52 and Zephyr build generators do not consume
+            # build_unflags
             _LOGGER.warning(
                 "Build unflag %s is ignored when building with the native "
                 "'%s' toolchain",
@@ -1371,3 +1369,15 @@ class EnumValue:
 
 
 CORE = EsphomeCore()
+
+
+def core_data_accessor[T](key: str, factory: Callable[[], T]) -> Callable[[], T]:
+    """Return a function giving ``CORE.data[key]``, created with ``factory`` on first use."""
+
+    def get() -> T:
+        if (data := CORE.data.get(key)) is not None:
+            return data
+        # setdefault keeps a first use racing in worker threads to one entry
+        return CORE.data.setdefault(key, factory())
+
+    return get

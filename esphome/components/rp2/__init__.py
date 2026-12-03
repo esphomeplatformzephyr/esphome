@@ -376,7 +376,11 @@ async def to_code(config: ConfigType) -> None:
     if CORE.using_toolchain_zephyr:
         from esphome.components import zephyr
 
-        await zephyr.zephyr_toolchain_to_code(config)
+        from .zephyr_variants import VARIANT_MODULES
+
+        await zephyr.zephyr_toolchain_to_code(
+            config, VARIANT_MODULES[config[CONF_VARIANT]]
+        )
         return
     cg.add(rp2_ns.setup_preferences())
 

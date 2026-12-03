@@ -165,7 +165,10 @@ def test_flat_pin_not_port_checked_without_lettered_ports() -> None:
 
 
 def _fake_edt(*nodes: SimpleNamespace) -> SimpleNamespace:
-    return SimpleNamespace(scc_order=list(nodes))
+    return SimpleNamespace(
+        nodes=list(nodes),
+        label2node={label: node for node in nodes for label in node.labels},
+    )
 
 
 def _gpio_node(label: str, ngpios: int | None) -> SimpleNamespace:

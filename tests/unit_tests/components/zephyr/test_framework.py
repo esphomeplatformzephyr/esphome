@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -28,9 +29,13 @@ from esphome.components.zephyr.variants import (
     ZEPHYR_MAINLINE,
     ZephyrManifest,
     ZephyrModule,
+    ZephyrVariant,
+    ZephyrVariantResolved,
+    set_variant_core_data,
 )
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_BOARD,
     CONF_PATH,
     CONF_TYPE,
     KEY_CORE,
@@ -99,6 +104,12 @@ def _workspace(tmp_path: Path, source: dict[str, Any] | None = None) -> Path:
     )
 
 
+def _set_source(source: dict[str, Any] | None) -> None:
+    """A v4.4.1 build with this framework: source:."""
+    CORE.data[KEY_ZEPHYR] = empty_zephyr_data("STM32C5", sdk_source=source)
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: cv.Version(4, 4, 1)}
+
+
 def _install(
     tmp_path: Path,
     source: dict[str, Any] | None = None,
@@ -106,11 +117,13 @@ def _install(
     manifest_path: str = "zephyr",
     manifest: ZephyrManifest = _MANIFEST,
 ) -> tuple[_Calls, tuple[Path, Path, dict[str, str]]]:
-    """Run check_and_install() against a fake west; return its commands and result.
+    """Run check_and_install() against a fake west; return its commands and the
+    build's python, workspace and environment.
 
     A ``west init`` leaves .west/config (manifest.path is where west put the manifest
     repository) and Zephyr's requirements; ``west init -l`` leaves .west/.
     """
+    _set_source(source)
     calls = _Calls()
 
     def fake_run_command_ok(cmd: list[str], **kwargs: Any) -> bool:
@@ -144,10 +157,10 @@ def _install(
         ),
         patch("esphome.components.zephyr.framework_helpers.rmdir"),
     ):
-        result = check_and_install(
-            manifest=manifest, version="4.4.1", source=source, projects=projects
-        )
-    return calls, result
+        check_and_install(manifest, "4.4.1", projects)
+        python, framework_path = framework.get_build_paths(manifest, "v4.4.1")
+        env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
+    return calls, (python, framework_path, env)
 
 
 def _west(calls: _Calls, subcommand: str) -> list[list[str]]:
@@ -223,9 +236,7 @@ def test_unknown_project_fails_before_any_fetch(tmp_path: Path) -> None:
         ),
         pytest.raises(EsphomeError, match="west list failed .* Zephyr v4.4.1"),
     ):
-        check_and_install(
-            manifest=_MANIFEST, version="4.4.1", projects=frozenset({"hal_unknown"})
-        )
+        check_and_install(_MANIFEST, "4.4.1", frozenset({"hal_unknown"}))
 
     assert [c[2:4] for c in calls] == [["west", "list"]]
     assert (_workspace(tmp_path) / ".west_projects").read_text() == record
@@ -297,15 +308,15 @@ def test_each_workspace_has_its_own_venv(tmp_path: Path) -> None:
 
 def test_build_paths_and_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """West runs from the workspace with its venv first on PATH and the SDK named."""
+    _set_source(None)
     monkeypatch.setenv("PATH", "/usr/bin")
     with patch.object(
         framework, "get_zephyr_tools_path", return_value=tmp_path / "zephyr"
     ):
         python, framework_path = framework.get_build_paths(_MANIFEST, "v4.4.1")
+        env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
     assert framework_path == _workspace(tmp_path)
     assert python == get_python_env_executable_path(_venv(tmp_path), "python")
-
-    env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
 
     assert env["PATH"].split(os.pathsep) == [str(python.parent), "/usr/bin"]
     assert env["ZEPHYR_BASE"] == str(framework_path / "zephyr")
@@ -780,11 +791,22 @@ def test_new_venv_gets_the_windows_rmtree_fix(tmp_path: Path) -> None:
     install_sitecustomize.assert_called_once_with(_venv(tmp_path))
 
 
+VERSION = "v4.5.0"
+# The workspace folder, which also names its venv
+WORKSPACE = f"zephyr-{VERSION}"
+HALS: frozenset[str] = frozenset({"hal_stm32"})
+
+
 @pytest.fixture
 def zephyr_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Keep the test out of the real ~/.cache/esphome."""
     monkeypatch.setenv("ESPHOME_ZEPHYR_PREFIX", str(tmp_path / "cache"))
     return (tmp_path / "cache").resolve()
+
+
+@pytest.fixture
+def workspace(zephyr_tools: Path) -> Path:
+    return zephyr_tools / "frameworks" / WORKSPACE
 
 
 def _make_framework(tmp_path: Path, sdk_version: str = "1.0.1") -> Path:
@@ -935,3 +957,44 @@ def test_zephyr_base_of_a_local_source_is_the_checkout(tmp_path: Path) -> None:
     CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: cv.Version(4, 5, 0)}
 
     assert framework.get_zephyr_base() == checkout
+
+
+def test_build_workspace_without_a_variant() -> None:
+    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
+    with pytest.raises(EsphomeError, match="no Zephyr variant"):
+        framework.build_workspace()
+
+
+def test_workspace_is_installed_before_the_variants_toolchain(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The workspace first: the toolchain's version is in its zephyr/SDK_VERSION."""
+    family = ModuleType("chipfam_family")
+    family.FAMILY = "chipfam"
+    family.ADDITIONAL_FRAMEWORK_PROJECTS = HALS
+    variant = ZephyrVariant(
+        name="chip1",
+        family_module=family,
+        manifest=ZEPHYR_MAINLINE,
+        toolchain=TOOLCHAIN,
+    )
+    CORE.data[KEY_CORE] = {}
+    set_variant_core_data(
+        ZephyrVariantResolved(variant, ZEPHYR_MAINLINE, cv.Version(4, 5, 0)),
+        {CONF_BOARD: "chip1_dk"},
+        bootloader="",
+    )
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        framework, "check_and_install", lambda *args: calls.append(("workspace", *args))
+    )
+    monkeypatch.setattr(
+        framework, "install_toolchain", lambda *args: calls.append(("toolchain", *args))
+    )
+
+    framework.install_workspace_and_toolchain()
+
+    assert calls == [
+        ("workspace", ZEPHYR_MAINLINE, VERSION, HALS),
+        ("toolchain", workspace, TOOLCHAIN),
+    ]

@@ -71,11 +71,8 @@ KEY_ZEPHYR = "zephyr"
 KEY_VARIANT_RESOLVED: Final = "variant_resolved"
 KEY_VARIANT_MODULE: Final = "variant_module"
 # The devicetree caches dts_lookup fills during code generation
-KEY_CPP_PATH: Final = "cpp_path"
-KEY_DTS_INCLUDE_PATHS: Final = "dts_include_paths"
-KEY_BOARD_DIR_CACHE: Final = "board_dir_cache"
 KEY_BOARD_EDT_CACHE: Final = "board_edt_cache"
-KEY_BOARD_YAML_CACHE: Final = "board_yaml_cache"
+KEY_BOARD_LOOKUP_CACHE: Final = "board_lookup_cache"
 
 # Devicetree compatible of Zephyr's SEGGER RTT UART driver
 SEGGER_RTT_UART = "segger,rtt-uart"

@@ -8,7 +8,7 @@ from esphome.components.zephyr import (
     zephyr_framework_type,
 )
 from esphome.components.zephyr.const import SEGGER_RTT_UART
-from esphome.config_helpers import filter_source_files_from_platform
+from esphome.config_helpers import filter_source_files_from_platform, get_logger_level
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BLOCK,
@@ -16,8 +16,6 @@ from esphome.const import (
     CONF_FRAGMENTATION,
     CONF_FREE,
     CONF_ID,
-    CONF_LEVEL,
-    CONF_LOGGER,
     CONF_LOOP_TIME,
     PlatformFramework,
 )
@@ -96,7 +94,7 @@ async def to_code(config: ConfigType) -> None:
             zephyr_add_prj_conf("SEGGER_RTT_MODE_BLOCK_IF_FIFO_FULL", True)
             zephyr_add_prj_conf("PRINTK", True)
             # per-thread CPU usage, logged by update_platform_() at verbose level
-            level = CORE.config[CONF_LOGGER][CONF_LEVEL]
+            level = get_logger_level()
             if logger.LOG_LEVEL_SEVERITY.index(
                 level
             ) >= logger.LOG_LEVEL_SEVERITY.index("VERBOSE"):
@@ -112,7 +110,7 @@ async def to_code(config: ConfigType) -> None:
             zephyr_add_prj_conf("THREAD_STACK_INFO", True)
             zephyr_add_prj_conf("CONFIG_STATS_NAMES", True)
             # per-thread CPU usage, logged by update_platform_() at verbose level
-            level = CORE.config[CONF_LOGGER][CONF_LEVEL]
+            level = get_logger_level()
             if logger.LOG_LEVEL_SEVERITY.index(
                 level
             ) >= logger.LOG_LEVEL_SEVERITY.index("VERBOSE"):

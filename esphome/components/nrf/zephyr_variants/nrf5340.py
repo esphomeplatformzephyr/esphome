@@ -85,7 +85,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # No scratch partition in the board's flash layout.
     swap_methods=frozenset({"move", "offset"}),
     adc_ain_map=_ADC_AIN_MAP,
-    uart_node_labels={},
     pwm_node_labels=["pwm0", "pwm1", "pwm2", "pwm3"],
     uart_valid_pins={"tx": _GPIO_MATRIX_PINS, "rx": _GPIO_MATRIX_PINS},
     spi_valid_pins={

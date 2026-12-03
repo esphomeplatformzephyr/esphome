@@ -50,8 +50,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     gpio_port_labels=("a", "b", "c", "d"),
     # No scratch partition in the board's flash layout.
     swap_methods=frozenset({"move", "offset"}),
-    # The UART node is eusart0, so let DTS discovery find it.
-    uart_node_labels={},
     # The Series 3 ADC (silabs,series3-adc) input macros aren't confirmed yet.
     adc_ain_map={},
     uart_valid_pins={"tx": _EUSART0_PINS, "rx": _EUSART0_PINS},

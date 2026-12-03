@@ -20,12 +20,16 @@ def test_to_code_runs_the_zephyr_code_generation_first(platform: str) -> None:
     """At PLATFORM priority, so the workspace is installed before any devicetree read."""
     module = importlib.import_module(f"esphome.components.{platform}")
     assert module.to_code.priority == float(CoroPriority.PLATFORM)
+    variants = importlib.import_module(
+        f"esphome.components.{platform}.zephyr_variants"
+    ).VARIANT_MODULES
+    variant = next(iter(variants))
     CORE.toolchain = Toolchain.ZEPHYR
     with patch(
         "esphome.components.zephyr.zephyr_toolchain_to_code", new=AsyncMock()
     ) as to_code:
-        asyncio.run(module.to_code({"variant": "X"}))
-    to_code.assert_awaited_once_with({"variant": "X"})
+        asyncio.run(module.to_code({"variant": variant}))
+    to_code.assert_awaited_once_with({"variant": variant}, variants[variant])
 
 
 @pytest.mark.parametrize("platform", RUN_COMPILE_PLATFORMS)

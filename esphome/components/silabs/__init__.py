@@ -1,6 +1,6 @@
 """Silicon Labs chips."""
 
-from esphome.const import PLATFORM_SILABS
+from esphome.const import CONF_VARIANT, PLATFORM_SILABS
 from esphome.core import CORE, CoroPriority, coroutine_with_priority
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.storage_json import StorageJSON
@@ -39,7 +39,11 @@ async def to_code(config: ConfigType) -> None:
     if CORE.using_toolchain_zephyr:
         from esphome.components import zephyr
 
-        await zephyr.zephyr_toolchain_to_code(config)
+        from .zephyr_variants import VARIANT_MODULES
+
+        await zephyr.zephyr_toolchain_to_code(
+            config, VARIANT_MODULES[config[CONF_VARIANT]]
+        )
 
 
 # Called by writer.py

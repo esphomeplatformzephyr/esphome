@@ -288,17 +288,9 @@ async def to_code(config: ConfigType) -> None:
             # cdc_acm_uart{id} name could leave the devicetree reference dangling.
             uart_name = zephyr_cdc_acm_label(CDC_IDS[hw_uart])
         else:
-            # Physical UART peripherals are numbered/named differently per variant
-            # (e.g. nRF54 uses uart20/uart30, EFR32MG24 has only usart0), and some
-            # variants declare no portable mapping at all (resolved per board from
-            # DTS instead) -- see resolve_uart_node_label()'s own docstring.
             from esphome.components.zephyr import resolve_uart_node_label
 
-            uart_name = resolve_uart_node_label(
-                zephyr_data()[KEY_BOARD],
-                hw_uart,
-                zephyr_variant().uart_node_labels,
-            )
+            uart_name = resolve_uart_node_label(zephyr_data()[KEY_BOARD], hw_uart)
         zephyr_add_prj_conf("MCUMGR_TRANSPORT_UART", True)
         # The mcumgr serial driver; MCUMGR_TRANSPORT_UART depends on it and is dropped without it
         zephyr_add_prj_conf("UART_MCUMGR", True)

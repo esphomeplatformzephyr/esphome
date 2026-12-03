@@ -103,18 +103,13 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # offset is untested on hardware as of 2026-08-02, update this comment when tested.
     swap_methods=frozenset({"move", "offset"}),
     adc_ain_map=_ADC_AIN_MAP,
-    # nrf54lm20_a_b.dtsi (SoC-level) defines uart20-uart24; there is no uart0/uart1 node
-    # on this SoC. uart20 is nrf54lm20dk's own console (VCOM0); uart21 isn't pinctrl'd by
-    # the DK board itself but is a real SoC instance (e.g. wired to header pins on the
-    # Seeed xiao_nrf54lm20a board).
-    uart_node_labels={},
     # nrf54lm20_a_b.dtsi: gpio1 and gpio3 are domain 20 (gpiote20), gpio0 domain 30 (gpiote30)
     i2c_ports_by_instance={
         **dict.fromkeys(("I2C20", "I2C21", "I2C22", "I2C23", "I2C24"), (1, 3)),
         "I2C30": (0,),
     },
-    # nrf54lm20_a_b.dtsi defines pwm20/pwm21/pwm22 -- same peripheral-instance-number
-    # convention as uart_node_labels above, not nRF52840's pwm0-pwm3 low-number scheme.
+    # nrf54lm20_a_b.dtsi defines pwm20/pwm21/pwm22 -- peripheral-instance numbers,
+    # not nRF52840's pwm0-pwm3.
     pwm_node_labels=["pwm20", "pwm21", "pwm22"],
     uart_valid_pins={"tx": _GPIO_MATRIX_PINS, "rx": _GPIO_MATRIX_PINS},
     spi_valid_pins={

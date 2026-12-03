@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 import importlib
 import logging
 import os
@@ -45,7 +45,7 @@ from esphome.const import (
     Toolchain,
 )
 from esphome.core import CORE, CoroPriority, EsphomeError, coroutine_with_priority
-from esphome.core.config import BOARD_MAX_LENGTH
+from esphome.core.config import BOARD_MAX_LENGTH, debug_scheduler_enabled
 from esphome.cpp_generator import MockObj
 from esphome.helpers import copy_file_if_changed, write_file_if_changed
 from esphome.storage_json import StorageJSON
@@ -218,9 +218,10 @@ class ZephyrData(TypedDict):
     board_root: NotRequired[Path | None]
     # Resolved framework: source:, or None if unset
     sdk_source: NotRequired[ConfigType | None]
-    # The active variant with its resolved manifest and version, and the variant's
-    # module (config_schema, to_code, hooks)
+    # The active variant with its resolved manifest and version; set by the chips in a
+    # platform's zephyr_variants, not by nrf52
     variant_resolved: NotRequired["ZephyrVariantResolved"]
+    # The active variant's module, for its upload, reset and compile hooks
     variant_module: NotRequired[ModuleType]
     sysbuild_conf: NotRequired[dict[str, tuple[PrjConfValueType, bool]]]
     # (label, reason) partitions components need; see partitions.zephyr_require_partition()
@@ -229,19 +230,10 @@ class ZephyrData(TypedDict):
     boot_layout: NotRequired[BootLayout | None]
     user: NotRequired[dict[str, list[str]]]
     fake_board_manifest: NotRequired[str | None]
-    # "" = unchecked; None = not found; else = executable path
-    cpp_path: NotRequired[str | None]
-    # board -> abs path str, "" = not found
-    board_dir_cache: NotRequired[dict[str, str]]
-    # None = not yet computed
-    dts_include_paths: NotRequired[list[str] | None]
-    # (board, shields, snippets) -> EDT | _NOT_FOUND; cleared each run. Value stays
-    # `object` since edtlib.EDT isn't imported here (dts_lookup.py's own concern).
-    board_edt_cache: NotRequired[
-        dict[tuple[str, tuple[str, ...], tuple[str, ...]], object]
-    ]
-    # board -> list[str] | _NOT_FOUND; cleared each run
-    board_yaml_cache: NotRequired[dict[str, object]]
+    # Board -> its parsed devicetree (an edtlib EDT); dts_lookup
+    board_edt_cache: NotRequired[dict[str, object]]
+    # (board, lookup) -> what dts_lookup read from that devicetree
+    board_lookup_cache: NotRequired[dict[tuple[str, Hashable], object]]
     # None = use zephyr/requirements.txt's pinned version
     west_version: NotRequired[str | None]
     # None = use zephyr/requirements.txt's pinned version
@@ -518,6 +510,10 @@ def zephyr_enable_cdc_acm_rate_callback() -> None:
     # The new stack reports the rate with a USB device message, so it needs no option
     if not zephyr_use_usb_device_next():
         zephyr_add_prj_conf("CDC_ACM_DTE_RATE_CALLBACK_SUPPORT", True)
+        # The callback runs on the USB driver's 1 KB work queue and posts to the scheduler;
+        # with debug_scheduler that post formats log lines there, about 1.3 KB of stack
+        if debug_scheduler_enabled():
+            zephyr_add_prj_conf_min("USB_NRFX_WORK_QUEUE_STACK_SIZE", 2048)
 
 
 def zephyr_require_cdc_acm() -> None:
@@ -994,12 +990,13 @@ def zephyr_family_uart_drivers() -> frozenset[str]:
     return family.UART_DRIVERS
 
 
-def zephyr_additional_framework_projects(manifest: "ZephyrManifest") -> frozenset[str]:
-    """The framework projects this build needs beyond the framework's required ones:
-    the family's vendor HALs on mainline, the projects components ask for on NCS."""
+def zephyr_additional_framework_projects() -> frozenset[str]:
+    """Projects beyond the framework's required ones: the family's HALs on mainline,
+    the projects components ask for on NCS."""
+    # deferred: the variants module imports this one
     from .variants import NCS, ZEPHYR_MAINLINE
 
-    if manifest is NCS:
+    if (manifest := zephyr_manifest()) == NCS:
         # The same list as nrf52's: components add to it with include_west_project()
         from esphome.components.nrf52.framework import wanted_west_projects  # noqa: PLC0415
 
@@ -1009,12 +1006,15 @@ def zephyr_additional_framework_projects(manifest: "ZephyrManifest") -> frozense
         if sysbuild_conf.get("SB_CONFIG_BOOTLOADER_MCUBOOT", (False,))[0]:
             projects.add("mcuboot")
         return frozenset(projects)
-    if (
-        manifest is ZEPHYR_MAINLINE
-        and (family := zephyr_variant_family_module()) is not None
-    ):
-        return family.ADDITIONAL_FRAMEWORK_PROJECTS
-    return frozenset()
+    if manifest != ZEPHYR_MAINLINE:
+        return frozenset()
+    # Mainline fetches no vendor HAL by default, so the family must name its own
+    if (family := zephyr_variant_family_module()) is None:
+        raise RuntimeError(
+            f"{zephyr_variant_name()} builds on mainline Zephyr without a family "
+            "to name its vendor HALs"
+        )
+    return family.ADDITIONAL_FRAMEWORK_PROJECTS
 
 
 def _base_to_code(config: ConfigType) -> None:
@@ -1412,16 +1412,12 @@ _MODULE_SCHEMA = cv.All(
     cv.has_at_least_one_key(CONF_SOURCE, CONF_VERSION),
 )
 
-# `type:` isn't validated against the variant's own manifests here -- which variant is
-# selected isn't known until the platform schema's CONF_VARIANT key is read, and this
-# schema is applied independently of key order. resolve_variant() (called
-# per-variant, after the platform schema) does that check, along with version:/source:
-# mutual exclusion and everything else that needs the variant to already be known.
+# `type:` and `version:` are checked by the variant's config_schema, which knows its
+# manifests; see resolve_variant()
 _FRAMEWORK_SCHEMA: cv.Schema = cv.Schema(
     {
         cv.Optional(CONF_TYPE): cv.string_strict,
-        # Also accepts the literal "recommended", an explicit alias for the selected
-        # manifest's default_version (same effect as omitting this key).
+        # "recommended" is the manifest's default version, the same as leaving it out
         cv.Optional(CONF_VERSION): cv.string_strict,
         # Overrides the selected manifest repository with a fork/branch/ref or a
         # `local:` path to an already-initialized west workspace. `url` may be omitted to
@@ -1501,9 +1497,6 @@ def zephyr_toolchain_schema(variant_modules: dict[str, ModuleType]) -> cv.Schema
                 cv.string_strict, cv.ByteLength(max=BOARD_MAX_LENGTH)
             ),
             cv.Optional(CONF_WATCHDOG_TIMEOUT): _WATCHDOG_TIMEOUT_VALIDATOR,
-            # Which manifest to build against (type:), its version, where to fetch it from
-            # (source:), and the Zephyr-only options -- see resolve_variant()
-            # in variants/__init__.py for how type:/version:/source: are resolved.
             cv.Optional(CONF_FRAMEWORK, default={}): _FRAMEWORK_SCHEMA,
             # Zephyr is the only one; accepted as on nrf52
             cv.Optional(CONF_TOOLCHAIN): cv.toolchain_enum((Toolchain.ZEPHYR,)),
@@ -1713,7 +1706,7 @@ def zephyr_config_schema(
     core[KEY_TARGET_PLATFORM] = platform
     core[KEY_TARGET_FRAMEWORK] = KEY_ZEPHYR
     config = zephyr_toolchain_schema(variant_modules)(config)
-    # Before set_core_data, so a command-line or YAML toolchain is checked, not overwritten
+    # The schema's toolchain: key, the command line or the default
     config = cv.resolve_toolchain(platform, (Toolchain.ZEPHYR,), Toolchain.ZEPHYR)(
         config
     )
@@ -1810,42 +1803,21 @@ def zephyr_config_schema(
 # The platform's to_code on the Zephyr toolchain. Not this component's own to_code,
 # which would add a section comment to every nrf52 main.cpp.
 @coroutine_with_priority(CoroPriority.PLATFORM)
-async def zephyr_toolchain_to_code(config: ConfigType) -> None:
-    """Code generation of a platform building a Zephyr variant."""
-    from .dts_lookup import (  # noqa: PLC0415
-        log_board_capabilities,
-        validate_board,
-        validate_board_revision,
-    )
-    from .framework import build_workspace, check_and_install  # noqa: PLC0415
+async def zephyr_toolchain_to_code(
+    config: ConfigType, variant_module: ModuleType
+) -> None:
+    """Code generation of a platform building a Zephyr variant, whose module is
+    `variant_module`."""
+    # deferred: the variants module imports this one
+    from .dts_lookup import log_board_capabilities
+    from .framework import install_workspace_and_toolchain
 
-    variant = zephyr_variant_name()
     # Code generation reads the board's devicetree from the workspace; the compile
     # installs again for projects components ask for later
-    manifest, version = build_workspace()
-    check_and_install(
-        manifest,
-        version,
-        zephyr_additional_framework_projects(manifest),
-        zephyr_data()["west_version"],
-        zephyr_data()["ninja_version"],
-        zephyr_data()["sdk_source"],
-    )
-
-    board = zephyr_data()["board"]
-    if not validate_board(board):
-        raise EsphomeError(
-            f"Board '{board}' was not found. Check the board name, or "
-            f"'{CONF_BOARD_SOURCE}' if using a custom board."
-        )
-    if validate_board_revision(board) is False:
-        raise EsphomeError(
-            f"Board '{board}' requests a revision that is not valid for that board. "
-            f"Check the '@<revision>' suffix in '{CONF_BOARD}'."
-        )
+    install_workspace_and_toolchain()
     log_board_capabilities(
-        board,
-        variant,
+        zephyr_data()["board"],
+        zephyr_variant_name(),
         zephyr_variant(),
         str(CORE.framework_version),
         zephyr_data()["board_root"],
@@ -1858,7 +1830,7 @@ async def zephyr_toolchain_to_code(config: ConfigType) -> None:
     _base_to_code(config)
     if (family := zephyr_variant_family_module()) is not None:
         family.to_code(config)
-    zephyr_variant_module().to_code(config)
+    variant_module.to_code(config)
 
 
 def _restore_upload_data(zephyr_config: ConfigType) -> None:
@@ -2073,6 +2045,28 @@ async def _upload_mcumgr_ble(host: str, file: str) -> None:
     await _smpmgr_upload(address, file)
 
 
+def zephyr_west_install() -> tuple[Path, Path, dict[str, str]]:
+    """Install the workspace; west's python, the workspace, and the environment west
+    runs in, for flashing."""
+    from .framework import (
+        build_workspace,
+        check_and_install,
+        get_build_env,
+        get_build_paths,
+        install_toolchain,
+    )
+
+    manifest, version = build_workspace()
+    check_and_install(manifest, version, zephyr_additional_framework_projects())
+    python_bin, framework_path = get_build_paths(manifest, version)
+    sdk_path = install_toolchain(framework_path, zephyr_variant().toolchain)
+    return (
+        python_bin,
+        framework_path,
+        get_build_env(python_bin, framework_path, sdk_path, None),
+    )
+
+
 def upload_program(config: ConfigType, args, host: str) -> bool:
     if KEY_ZEPHYR not in CORE.data:
         zephyr_config = config.get(CORE.target_platform)
@@ -2108,18 +2102,8 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
             )
 
         from .build_zephyr import run_west_flash_pyocd
-        from .framework import check_and_install as west_install
 
-        version = str(CORE.framework_version)
-        manifest = zephyr_manifest()
-        python_bin, framework_path, west_env = west_install(
-            manifest,
-            version,
-            zephyr_additional_framework_projects(manifest),
-            zephyr_data()["west_version"],
-            zephyr_data()["ninja_version"],
-            zephyr_data()["sdk_source"],
-        )
+        python_bin, framework_path, west_env = zephyr_west_install()
         build_dir = CORE.relative_build_path(".west_build")
         if not run_west_flash_pyocd(python_bin, framework_path, west_env, build_dir):
             raise EsphomeError("Zephyr pyocd flash failed")
@@ -2146,18 +2130,8 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
         return False
 
     from .build_zephyr import resolve_dev_id, run_west_flash_generic
-    from .framework import check_and_install as west_install
 
-    version = str(CORE.framework_version)
-    manifest = zephyr_manifest()
-    python_bin, framework_path, west_env = west_install(
-        manifest,
-        version,
-        zephyr_additional_framework_projects(manifest),
-        zephyr_data()["west_version"],
-        zephyr_data()["ninja_version"],
-        zephyr_data()["sdk_source"],
-    )
+    python_bin, framework_path, west_env = zephyr_west_install()
     build_dir = CORE.relative_build_path(".west_build")
     configured_runner = zephyr_data().get(KEY_RUNNER)
     # Disambiguate which attached probe to flash when the effective runner supports
@@ -2186,17 +2160,13 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
 
 def run_compile(args: object, config: ConfigType) -> bool:
     """Build a platform's Zephyr variant with west."""
-    from .variants import SILABS
+    # deferred: the variants module imports this one
+    from esphome.build_helpers import pch
+    from esphome.build_helpers.ccache import resolve_ccache_path
+    from esphome.build_helpers.idedata import warn_if_idedata_missing
+    from esphome.framework_helpers import run_command_ok
 
-    if not CORE.using_toolchain_zephyr:
-        return False
-
-    from esphome.build_helpers import pch  # noqa: PLC0415
-    from esphome.build_helpers.ccache import resolve_ccache_path  # noqa: PLC0415
-    from esphome.build_helpers.idedata import warn_if_idedata_missing  # noqa: PLC0415
-    from esphome.framework_helpers import run_command_ok  # noqa: PLC0415
-
-    from .build_zephyr import (  # noqa: PLC0415
+    from .build_zephyr import (
         _write_pch_checksum,
         clean_changed_build,
         generate_cmake_lists,
@@ -2204,43 +2174,31 @@ def run_compile(args: object, config: ConfigType) -> bool:
         run_west_blobs_fetch,
         west_build_command,
     )
-    from .framework import (  # noqa: PLC0415
+    from .framework import (
         build_workspace,
         check_and_install,
         get_build_env,
         get_build_paths,
-        get_zephyr_base,
         install_git_modules,
         install_toolchain,
     )
-    from .mcuboot import check_mcuboot_swap_limit  # noqa: PLC0415
-    from .toolchain import get_idedata  # noqa: PLC0415
+    from .mcuboot import check_mcuboot_swap_limit
+    from .toolchain import get_idedata
+    from .variants import SILABS
 
-    variant = zephyr_variant_name()
-    variant_data = zephyr_variant()
-    if (toolchain := variant_data.toolchain) is None:
-        raise EsphomeError(f"Variant {variant} names no Zephyr SDK toolchain")
+    variant = zephyr_variant()
     manifest, version = build_workspace()
-    source = zephyr_data()["sdk_source"]
     # Again, for projects components asked for after code generation
-    check_and_install(
-        manifest,
-        version,
-        zephyr_additional_framework_projects(manifest),
-        zephyr_data()["west_version"],
-        zephyr_data()["ninja_version"],
-        source,
-    )
-    python_executable, framework_path = get_build_paths(manifest, version, source)
+    check_and_install(manifest, version, zephyr_additional_framework_projects())
+    python_executable, framework_path = get_build_paths(manifest, version)
     env = get_build_env(
         python_executable,
         framework_path,
-        install_toolchain(framework_path, toolchain),
+        install_toolchain(framework_path, variant.toolchain),
         resolve_ccache_path(),
-        get_zephyr_base(),
     )
     if manifest is SILABS:
-        from .commander_setup import check_and_install as commander_install  # noqa: PLC0415
+        from .commander_setup import check_and_install as commander_install
 
         commander_version = (
             config[CORE.target_platform][CONF_FRAMEWORK]
@@ -2250,8 +2208,8 @@ def run_compile(args: object, config: ConfigType) -> bool:
         commander_dir = commander_install(commander_version)
         env["PATH"] = f"{commander_dir}{os.pathsep}{env['PATH']}"
     blob_specs = list(zephyr_data()["blobs"])
-    if variant_data.blobs:
-        blob_specs.append(variant_data.blobs)
+    if variant.blobs:
+        blob_specs.append(variant.blobs)
     for module, allow_regex, sentinel_name in blob_specs:
         run_west_blobs_fetch(
             python_executable, framework_path, env, module, allow_regex, sentinel_name

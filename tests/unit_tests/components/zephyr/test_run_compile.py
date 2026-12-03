@@ -1,14 +1,12 @@
 """Tests for the Zephyr toolchain build, run_compile()."""
 
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from esphome.components import stm32
-from esphome.components.stm32.zephyr_variants import stm32c5
 from esphome.components.zephyr import run_compile, zephyr_data
 from esphome.components.zephyr.const import KEY_BOARD_ROOT, KEY_SHIELDS, KEY_SNIPPETS
 from esphome.const import KEY_CORE, Toolchain
@@ -103,15 +101,3 @@ def test_fails_with_west(build: MagicMock) -> None:
     build.return_value = False
     with pytest.raises(EsphomeError, match="Zephyr native build failed"):
         run_compile(None, {})
-
-
-def test_needs_the_variant_toolchain(build: MagicMock) -> None:
-    with (
-        patch(
-            "esphome.components.zephyr.zephyr_variant",
-            return_value=replace(stm32c5.VARIANT, toolchain=None),
-        ),
-        pytest.raises(EsphomeError, match="names no Zephyr SDK toolchain"),
-    ):
-        run_compile(None, {})
-    build.assert_not_called()

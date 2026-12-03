@@ -122,12 +122,13 @@ def test_build_dfu_package_raises_when_genpkg_fails(tmp_path: Path) -> None:
 def _upload_patches(**overrides: object) -> list:
     """Patch everything upload_serial_dfu touches outside this module's own logic."""
     targets = {
-        "esphome.components.zephyr.framework.check_and_install": {
-            "return_value": (Path("python"), Path("framework"), {})
-        },
+        "esphome.components.zephyr.framework.check_and_install": {},
         "esphome.__main__.check_permissions": {},
         "serial.Serial": {},
         "time.sleep": {},
+        "esphome.components.zephyr.framework.install_toolchain": {
+            "return_value": Path("/sdk")
+        },
     }
     return [
         patch(name, **{**kwargs, **overrides.get(name, {})})
@@ -152,6 +153,7 @@ def test_upload_serial_dfu_touches_then_sends_the_package(tmp_path: Path) -> Non
         patches[1],
         patches[2] as mock_serial,
         patches[3],
+        patches[4],
         patch.object(nrf52, "_ensure_nrfutil"),
         patch.object(nrf52, "_wait_for_port", return_value=True),
         patch.object(nrf52, "run_command_ok", return_value=True) as mock_run,
@@ -176,6 +178,7 @@ def test_upload_serial_dfu_raises_when_the_bootloader_port_never_returns(
         patches[1],
         patches[2],
         patches[3],
+        patches[4],
         patch.object(nrf52, "_ensure_nrfutil"),
         patch.object(nrf52, "_wait_for_port", side_effect=[True, False]),
         pytest.raises(EsphomeError, match="did not reappear"),
@@ -194,6 +197,7 @@ def test_upload_serial_dfu_raises_when_the_transfer_fails(tmp_path: Path) -> Non
         patches[1],
         patches[2],
         patches[3],
+        patches[4],
         patch.object(nrf52, "_ensure_nrfutil"),
         patch.object(nrf52, "_wait_for_port", return_value=True),
         patch.object(nrf52, "run_command_ok", return_value=False),
@@ -469,6 +473,7 @@ def test_upload_serial_dfu_open_dfu_sends_to_the_bootloader_port(
         patches[1],
         patches[2] as mock_serial,
         patches[3],
+        patches[4],
         patch(
             "esphome.components.nrf52.framework.ensure_nordic_nrfutil",
             return_value="nrfutil",

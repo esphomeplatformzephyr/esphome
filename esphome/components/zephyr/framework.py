@@ -55,9 +55,9 @@ def get_zephyr_tools_path() -> Path:
     return tools_cache_path(*ZEPHYR_TOOLS_CACHE)
 
 
-def _get_python_env_path(workspace_key: str) -> Path:
+def _get_python_env_path(framework_path: Path) -> Path:
     # One venv per workspace, so one workspace's pip install can't change another's
-    return get_zephyr_tools_path() / "penvs" / workspace_key
+    return get_zephyr_tools_path() / "penvs" / framework_path.name
 
 
 def _get_toolchain_path(sdk_version: str, toolchain: str) -> Path:
@@ -66,61 +66,62 @@ def _get_toolchain_path(sdk_version: str, toolchain: str) -> Path:
     )
 
 
-def _get_framework_path(
-    manifest: "ZephyrManifest", version: str, source: ConfigType | None = None
-) -> Path:
+def _sdk_source() -> ConfigType | None:
+    """This build's `framework: source:`, None for the official one."""
+    # deferred: zephyr's __init__ may import this module
+    from . import zephyr_data
+
+    return zephyr_data()["sdk_source"]
+
+
+def _get_framework_path(manifest: "ZephyrManifest", version: str) -> Path:
+    """The workspace's folder in the cache; a local checkout's keys its venv and lock."""
     return (
         get_zephyr_tools_path()
         / "frameworks"
-        / _source_cache_key(manifest, version, source)
+        / _source_cache_key(manifest, version, _sdk_source())
     )
 
 
 def build_workspace() -> "tuple[ZephyrManifest, str]":
-    """The manifest this build installs and the version its workspace is installed at;
-    the install and every reader of the workspace take it from here."""
+    """This build's manifest and workspace version; EsphomeError without a variant."""
     # deferred: zephyr's __init__ may import this module
     from . import zephyr_manifest
 
-    return zephyr_manifest(), f"v{CORE.framework_version}"
+    if (manifest := zephyr_manifest()) is None:
+        raise EsphomeError("This build has no Zephyr variant, so no Zephyr workspace")
+    return manifest, f"v{CORE.framework_version}"
 
 
 def get_zephyr_base() -> Path:
     """This build's workspace's zephyr/ folder, Zephyr's ZEPHYR_BASE."""
-    # deferred: zephyr's __init__ may import this module
-    from . import zephyr_data
-
-    source = zephyr_data()["sdk_source"]
+    source = _sdk_source()
     if source is not None and source[CONF_TYPE] == TYPE_LOCAL:
         return source[CONF_PATH]
-    return _get_framework_path(*build_workspace(), source) / "zephyr"
+    return _get_framework_path(*build_workspace()) / "zephyr"
 
 
-def get_build_paths(
-    manifest: "ZephyrManifest", version: str, source: ConfigType | None = None
-) -> tuple[Path, Path]:
+def get_build_paths(manifest: "ZephyrManifest", version: str) -> tuple[Path, Path]:
     """The venv's python and the workspace a build runs west in."""
+    framework_path = _get_framework_path(manifest, version)
     python_executable = get_python_env_executable_path(
-        _get_python_env_path(_source_cache_key(manifest, version, source)), "python"
+        _get_python_env_path(framework_path), "python"
     )
+    source = _sdk_source()
     if source is not None and source[CONF_TYPE] == TYPE_LOCAL:
         # A local checkout's parent folder is its workspace (install_local_framework)
         return python_executable, Path(source[CONF_PATH]).parent
-    return python_executable, _get_framework_path(manifest, version, source)
+    return python_executable, framework_path
 
 
 def get_build_env(
-    python_executable: Path,
-    framework_path: Path,
-    sdk_path: Path,
-    ccache: str | None,
-    zephyr_base: Path | None = None,
+    python_executable: Path, framework_path: Path, sdk_path: Path, ccache: str | None
 ) -> dict[str, str]:
-    """The environment west builds in, as on nrf52; ``zephyr_base`` for a local
-    checkout, which need not be named zephyr."""
+    """The environment west builds in, as on nrf52. ZEPHYR_BASE is this build's
+    zephyr/ folder, which a local checkout need not name zephyr."""
     env = os.environ.copy()
     env["PATH"] = str(python_executable.parent) + os.pathsep + env.get("PATH", "")
-    env["ZEPHYR_BASE"] = str(zephyr_base or framework_path / "zephyr")
+    env["ZEPHYR_BASE"] = str(get_zephyr_base())
     # The SDK sits in the esphome cache, off CMake's search path
     env["ZEPHYR_SDK_INSTALL_DIR"] = str(sdk_path)
     env["ZEPHYR_TOOLCHAIN_VARIANT"] = "zephyr"
@@ -290,23 +291,38 @@ def install_git_modules(modules: "list[ZephyrModule]", sdk_url: str) -> list[Pat
     return paths
 
 
+def install_workspace_and_toolchain() -> None:
+    """The workspace first: its ``zephyr/SDK_VERSION`` picks the toolchain's version."""
+    # deferred: zephyr's __init__ may import this module
+    from . import zephyr_additional_framework_projects, zephyr_variant
+
+    manifest, version = build_workspace()
+    check_and_install(manifest, version, zephyr_additional_framework_projects())
+    install_toolchain(get_build_paths(manifest, version)[1], zephyr_variant().toolchain)
+
+
 def check_and_install(
-    manifest: "ZephyrManifest",
-    version: str,
-    projects: frozenset[str],
-    west_version: str | None = None,
-    ninja_version: str | None = None,
-    source: ConfigType | None = None,
-) -> tuple[Path, Path, dict[str, str]]:
-    """Install west and the Zephyr SDK, serialized against other builds installing
-    the same workspace at once (see install_lock)."""
+    manifest: "ZephyrManifest", version: str, projects: frozenset[str]
+) -> None:
+    """Install the workspace with the ``projects`` the build needs beyond the
+    manifest's required ones; a workspace only gains projects, since the builds of
+    one version share it. Serialized against other builds installing the same
+    workspace (see install_lock)."""
+    # deferred: zephyr's __init__ may import this module
+    from . import zephyr_data
+
     ver_tag = f"v{version}" if not version.startswith("v") else version
     # Named after the workspace folder, so other workspaces of this version don't wait
     with install_lock(
-        get_zephyr_tools_path(), _source_cache_key(manifest, ver_tag, source)
+        get_zephyr_tools_path(), _get_framework_path(manifest, ver_tag).name
     ):
-        return _check_and_install(
-            manifest, version, west_version, ninja_version, source, projects
+        _check_and_install(
+            manifest,
+            version,
+            zephyr_data()["west_version"],
+            zephyr_data()["ninja_version"],
+            _sdk_source(),
+            projects,
         )
 
 
@@ -317,7 +333,7 @@ def _check_and_install(
     ninja_version: str | None,
     source: ConfigType | None,
     projects: frozenset[str],
-) -> tuple[Path, Path, dict[str, str]]:
+) -> None:
     """Install west and the Zephyr SDK.
 
     west_version/ninja_version override zephyr/requirements.txt's pinned versions
@@ -330,14 +346,9 @@ def _check_and_install(
     projects: the projects this build needs beyond the SDK's required ones (a
     family's vendor HALs, the projects NCS components ask for). A workspace only
     gains projects, since the builds of one version share it.
-
-    Returns (python_bin, framework_path, west_env) where:
-      - python_bin      -- Python executable inside the managed venv
-      - framework_path  -- west workspace root (contains zephyr/, modules/, ...)
-      - west_env        -- environment dict with ZEPHYR_BASE and PATH set
     """
     ver_tag = f"v{version}" if not version.startswith("v") else version
-    python_env = _get_python_env_path(_source_cache_key(manifest, ver_tag, source))
+    python_env = _get_python_env_path(_get_framework_path(manifest, ver_tag))
     python_bin = get_python_env_executable_path(python_env, "python")
 
     overrides = {"west": west_version, "ninja": ninja_version}
@@ -359,7 +370,7 @@ def _check_and_install(
             python_bin, zephyr_dir, manifest.source.name
         )
     else:
-        framework = _get_framework_path(manifest, ver_tag, source)
+        framework = _get_framework_path(manifest, ver_tag)
         zephyr_dir = framework / "zephyr"
         _install_workspace(python_bin, framework, manifest, ver_tag, source, projects)
 
@@ -370,13 +381,6 @@ def _check_and_install(
         ver_tag,
         zephyr_dir=zephyr_dir,
     )
-
-    west_env = {
-        **os.environ,
-        "ZEPHYR_BASE": str(zephyr_dir),
-        "PATH": f"{python_bin.parent}{os.pathsep}{os.environ.get('PATH', '')}",
-    }
-    return python_bin, framework, west_env
 
 
 def _install_workspace(

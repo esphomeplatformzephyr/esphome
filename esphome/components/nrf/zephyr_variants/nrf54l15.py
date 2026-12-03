@@ -102,13 +102,10 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # offset is untested on hardware as of 20260802, update this comment when tested
     swap_methods=frozenset({"move", "offset"}),
     adc_ain_map=_ADC_AIN_MAP,
-    # nrf54l15dk_common.dtsi only enables uart20 (routed to the DK's VCOM0/J-Link USB
-    # serial, the natural default) and uart30 -- there is no uart0/uart1 node on this SoC.
-    uart_node_labels={},
     # nrf54l_05_10_15.dtsi: gpio1 is domain 20 (gpiote20), gpio0 domain 30 (gpiote30)
     i2c_ports_by_instance={"I2C20": (1,), "I2C21": (1,), "I2C22": (1,), "I2C30": (0,)},
-    # nrf54l_05_10_15.dtsi defines pwm20/pwm21/pwm22 -- same peripheral-instance-number
-    # convention as uart_node_labels above, not nRF52840's pwm0-pwm3 low-number scheme.
+    # nrf54l_05_10_15.dtsi defines pwm20/pwm21/pwm22 -- peripheral-instance numbers,
+    # not nRF52840's pwm0-pwm3.
     pwm_node_labels=["pwm20", "pwm21", "pwm22"],
     uart_valid_pins={"tx": _GPIO_MATRIX_PINS, "rx": _GPIO_MATRIX_PINS},
     spi_valid_pins={

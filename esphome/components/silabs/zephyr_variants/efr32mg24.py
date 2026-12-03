@@ -85,8 +85,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # only), same shape as nrf52 -- move/offset need no scratch, "swap" would.
     swap_methods=frozenset({"move", "offset"}),
     adc_ain_map=_ADC_AIN_MAP,
-    # Only usart0 exists at SoC level on this board -- no usart1/UART1.
-    uart_node_labels={},
     uart_valid_pins={"tx": _GPIO_MATRIX_PINS, "rx": _GPIO_MATRIX_PINS},
     spi_valid_pins={
         "clk": _GPIO_MATRIX_PINS,

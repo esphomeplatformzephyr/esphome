@@ -104,5 +104,7 @@ def empty_zephyr_data(
 
 def use_empty_devicetree(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give every board a devicetree that reads fine but has no nodes."""
-    edt = SimpleNamespace(scc_order=[], chosen_node=lambda name: None)
+    edt = SimpleNamespace(
+        nodes=[], chosen_nodes={}, label2node={}, chosen_node=lambda name: None
+    )
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)

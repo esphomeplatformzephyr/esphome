@@ -78,11 +78,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # families: 4095 x 256 / 40000 =~ 26.21s real ceiling, below the generic 60s schema
     # max.
     watchdog_max_timeout_ms=26000,
-    # Explicitly empty, not the {"UART0": "uart0", "UART1": "uart1"} default: STM32
-    # boards don't share a portable UART naming or console convention (nucleo_f103rb's
-    # console is usart2, other STM32F1 boards may use a different instance). Empty tells
-    # resolve_uart_node_label() (dts_lookup.py) to resolve hardware_uart per board.
-    uart_node_labels={},
     die_temp_nodes=("die_temp", "adc1", "adc12_common"),
 )
 

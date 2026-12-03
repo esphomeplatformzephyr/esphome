@@ -1,5 +1,6 @@
 """STM32C5 chips."""
 
+import logging
 import os
 from pathlib import Path
 import time
@@ -54,6 +55,10 @@ from esphome.types import ConfigType
 from ..const import VARIANT_STM32C5
 from . import stm32_family
 
+_LOGGER = logging.getLogger(__name__)
+
+_RNG_COMPAT: str = "st,stm32-rng"
+
 # The largest C5 Nucleo (1M flash, 256K RAM)
 _DEFAULT_BOARD = "nucleo_c5a3zg"
 
@@ -80,8 +85,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     gpio_port_labels=("a", "b", "c", "d", "e", "f", "g", "h"),
     # The IWDG reaches about 131 s on C5; capped at the schema's 60 s.
     watchdog_max_timeout_ms=60000,
-    # Empty: the C5 Nucleo consoles differ (usart2, lpuart1), so they are found per board.
-    uart_node_labels={},
     die_temp_nodes=("die_temp", "adc1", "adc12_common"),
 )
 
@@ -116,13 +119,19 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("HWINFO", True)
     _xiao_to_code(config)
 
-    # stm32c5.dtsi has the RNG, disabled; the overlay turns it on. A board without
-    # one falls back to the test generator, which is not cryptographically secure.
-    rng_label = get_rng_node_label(config[CONF_BOARD])
-    if rng_label is not None:
+    # random_bytes() needs an entropy source: Zephyr's zephyr,entropy choice, else the
+    # SoC's RNG, else Zephyr's test generator
+    board = config[CONF_BOARD]
+    if (rng_label := get_rng_node_label(board, _RNG_COMPAT)) is not None:
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
         zephyr_add_overlay(f'&{rng_label} {{ status = "okay"; }};')
     else:
+        _LOGGER.warning(
+            "Board '%s' has no labelled zephyr,entropy or %s node, so random numbers "
+            "come from Zephyr's test generator and are not cryptographically secure",
+            board,
+            _RNG_COMPAT,
+        )
         zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:

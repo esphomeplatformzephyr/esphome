@@ -99,7 +99,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     swap_methods=frozenset({"scratch", "move", "offset"}),
     # https://github.com/espressif/esp-idf/blob/master/components/soc/esp32/include/soc/adc_channel.h
     adc1_channel_map={36: 0, 37: 1, 38: 2, 39: 3, 32: 4, 33: 5, 34: 6, 35: 7},
-    uart_node_labels={},
     uart_valid_pins={"tx": _OUTPUT_CAPABLE_PINS, "rx": _INPUT_CAPABLE_PINS},
     # clk/mosi are outputs, so reuse the same output-capable set as TX; miso is an
     # input, so reuse the same input-capable set as RX -- same GPIO matrix as UART.

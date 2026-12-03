@@ -56,8 +56,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     gpio_port_width=32,
     # The WWDT counts 1 MHz / 4, about 67 s at most.
     watchdog_max_timeout_ms=60000,
-    # Empty: the console UART is found per board (flexcomm4_lpuart4 on frdm_mcxn236).
-    uart_node_labels={},
 )
 
 

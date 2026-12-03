@@ -1,38 +1,36 @@
-"""Unit tests for esphome.components.zephyr.dts_lookup."""
+"""Tests for reading a board's devicetree with Zephyr's own devicetree step."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
+import json
+import logging
+import os
 from pathlib import Path
-import shutil
+import pickle
+import re
 import subprocess
 import sys
-import tempfile
+import time
 from types import ModuleType, SimpleNamespace
-from typing import Any, NoReturn
+from typing import Any
 
 import pytest
 
 from esphome.components.zephyr import dts_lookup
 from esphome.components.zephyr.const import (
     KEY_BOARD_EDT_CACHE,
-    KEY_BOARD_ROOT,
+    KEY_BOARD_LOOKUP_CACHE,
     KEY_ZEPHYR,
 )
 from esphome.components.zephyr.dts_lookup import (
-    _find_board_dir,
+    _bus_node_labels,
+    _cached_for_board,
+    _DtsReadError,
     _find_board_yaml,
-    _find_cpp,
-    _find_dts_file,
-    _find_revision_overlay,
-    _find_shield_dir,
-    _find_snippet_dir,
     _format_size,
-    _get_dts_include_paths,
     _get_edt,
-    _iter_nodes,
-    _shield_overlay_files,
-    _snippet_overlay_files,
+    _load_edtlib,
     dts_node_enabled,
     get_board_partitions,
     get_board_yaml_supported,
@@ -49,17 +47,636 @@ from esphome.components.zephyr.dts_lookup import (
     log_board_capabilities,
     resolve_uart_node_label,
     resolve_zephyr_bus,
-    validate_board,
-    validate_board_revision,
 )
 from esphome.components.zephyr.framework_helpers import FrameworkSource
-from esphome.components.zephyr.variants import ZephyrManifest, ZephyrVariant
+from esphome.components.zephyr.variants import (
+    ZEPHYR_MAINLINE,
+    ZephyrManifest,
+    ZephyrVariant,
+)
 import esphome.config_validation as cv
 from esphome.core import CORE, EsphomeError
 from tests.unit_tests.components.zephyr.zephyr_state import (
     empty_zephyr_data,
     use_empty_devicetree,
 )
+
+BOARD = "xiao_stm32c5"
+
+TOOLCHAIN = "arm-zephyr-eabi"
+
+SDK = Path("/sdk")
+
+# What package_helper writes to stderr on every run
+NOTICE = "Loading Zephyr module(s) (Zephyr base): zephyr_default:dts\n"
+
+
+class _Step:
+    """Fakes for the workspace, the toolchain and the CMake run of Zephyr's dts step."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.workspace = tmp_path / "frameworks" / "zephyr-v4.5.0"
+        self.python = tmp_path / "penvs" / "zephyr-v4.5.0" / "bin" / "python"
+        self.calls: list[tuple[list[str], dict[str, Any]]] = []
+        self.edtlib_bases: list[Path] = []
+        self.installed: list[tuple[Path, str]] = []
+        # What the run does: write this pickle, return this process
+        self.edt: Any = {"nodes": 1}
+        self.result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        self.raises: Exception | None = None
+        self.monkeypatch = monkeypatch
+        # The step's inputs, older than any run; a space in a path is escaped in
+        # zephyr.dts.d
+        self.empty_c = tmp_path / "misc" / "empty_file.c"
+        self.dts = tmp_path / "boards dir" / f"{BOARD}.dts"
+        self.dtsi = tmp_path / "soc.dtsi"
+        self.binding = tmp_path / "bindings" / "st,stm32-uart.yaml"
+        self.west_config = self.workspace / ".west" / "config"
+        self.gen_edt = self.workspace / "zephyr" / "scripts" / "dts" / "gen_edt.py"
+        # The board's main folder and a board extension's, in build_info.yml
+        self.board_dirs = [self.dts.parent, tmp_path / "extension" / BOARD]
+        self.board_ymls = [d / "board.yml" for d in self.board_dirs]
+        self.revision = self.dts.parent / "revision.cmake"
+        inputs = (
+            self.empty_c,
+            self.dts,
+            self.dtsi,
+            self.binding,
+            self.gen_edt,
+            self.west_config,
+            *self.board_ymls,
+            self.revision,
+        )
+        for path in inputs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("")
+            touch(path, -1000)
+        CORE.build_path = tmp_path / "build"
+        CORE.config_path = tmp_path / "test.yaml"
+        monkeypatch.setattr(
+            "esphome.components.zephyr.zephyr_variant",
+            lambda: SimpleNamespace(toolchain=TOOLCHAIN),
+        )
+        monkeypatch.setattr(
+            dts_lookup, "build_workspace", lambda: (ZEPHYR_MAINLINE, "v4.5.0")
+        )
+        monkeypatch.setattr(
+            dts_lookup, "get_build_paths", lambda *_: (self.python, self.workspace)
+        )
+        monkeypatch.setattr(dts_lookup, "install_toolchain", self._install)
+        monkeypatch.setattr(
+            "esphome.components.zephyr.framework.get_zephyr_base",
+            lambda: self.workspace / "zephyr",
+        )
+        monkeypatch.setattr(dts_lookup, "_load_edtlib", self.edtlib_bases.append)
+        monkeypatch.setattr(subprocess, "run", self._run)
+
+    def _install(self, framework_path: Path, toolchain: str) -> Path:
+        self.installed.append((framework_path, toolchain))
+        return SDK
+
+    def _run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        self.calls.append((cmd, kwargs))
+        if self.raises is not None:
+            raise self.raises
+        if self.edt is not None:
+            out = Path(cmd[cmd.index("-B") + 1]) / "zephyr"
+            out.mkdir(parents=True, exist_ok=True)
+            data = self.edt if isinstance(self.edt, bytes) else pickle.dumps(self.edt)
+            (out / "edt.pickle").write_bytes(data)
+            dts = str(self.dts).replace(" ", "\\ ")
+            (out / "zephyr.dts.d").write_text(
+                f"empty_file.o: {self.empty_c} \\\n {dts} \\\n {self.dtsi}\n"
+            )
+            (out / "dts_bindings_used.txt").write_text(f"{self.binding}\n")
+            # CMake-style paths, as Zephyr writes them
+            paths = "".join(f"\n     - '{d.as_posix()}'" for d in self.board_dirs)
+            (out.parent / "build_info.yml").write_text(
+                f"cmake:\n  board:\n    name: '{BOARD}'\n    path:{paths}\n"
+            )
+        return self.result
+
+
+def touch(path: Path, offset: float) -> None:
+    """Set `path`'s time to now plus `offset` seconds."""
+    when = time.time() + offset
+    os.utime(path, (when, when))
+
+
+@pytest.fixture
+def step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Step:
+    CORE.data[KEY_ZEPHYR] = {KEY_BOARD_EDT_CACHE: {}}
+    return _Step(tmp_path, monkeypatch)
+
+
+def test_get_edt_runs_zephyrs_dts_step(step: _Step) -> None:
+    """package_helper runs the dts module as the build does, with the SDK's compiler."""
+    assert _get_edt(BOARD) == {"nodes": 1}
+
+    build_dir = CORE.relative_build_path(".zephyr_dts")
+    [(cmd, kwargs)] = step.calls
+    assert cmd == [
+        str(step.python.with_name(f"cmake{step.python.suffix}")),
+        f"-DBOARD={BOARD}",
+        f"-DWEST_PYTHON={step.python}",
+        "-S",
+        str(build_dir / "app"),
+        "-B",
+        str(build_dir),
+        "-DMODULES=dts",
+        "-P",
+        str(step.workspace / "zephyr" / "cmake" / "package_helper.cmake"),
+    ]
+    assert (build_dir / "app" / "prj.conf").read_text() == ""
+    assert kwargs["cwd"] == step.workspace
+    assert kwargs["env"]["ZEPHYR_SDK_INSTALL_DIR"] == str(SDK)
+    assert kwargs["env"]["ZEPHYR_TOOLCHAIN_VARIANT"] == "zephyr"
+    assert kwargs["env"]["ZEPHYR_BASE"] == str(step.workspace / "zephyr")
+    assert step.installed == [(step.workspace, TOOLCHAIN)]
+    # Before unpickling: edt.pickle's classes come from the workspace's edtlib
+    assert step.edtlib_bases == [step.workspace / "zephyr"]
+
+
+def test_get_edt_is_read_once_per_board(step: _Step) -> None:
+    first = _get_edt(BOARD)
+    assert _get_edt(BOARD) is first
+    _get_edt("nucleo_c562re")
+    assert [cmd[1] for cmd, _ in step.calls] == [
+        f"-DBOARD={BOARD}",
+        "-DBOARD=nucleo_c562re",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stderr", "logged"),
+    [
+        (NOTICE + "unit address\n", "Zephyr's devicetree step: unit address"),
+        (NOTICE, None),
+    ],
+)
+def test_get_edt_logs_zephyrs_warnings_at_debug(
+    step: _Step, caplog: pytest.LogCaptureFixture, stderr: str, logged: str | None
+) -> None:
+    """Zephyr's warnings, without its loading notice; nothing when only the notice."""
+    step.result = subprocess.CompletedProcess([], 0, stdout="", stderr=stderr)
+    with caplog.at_level(logging.DEBUG, logger=dts_lookup.__name__):
+        _get_edt(BOARD)
+    messages = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == dts_lookup.__name__
+        and r.getMessage().startswith("Zephyr's devicetree step:")
+    ]
+    assert messages == ([logged] if logged else [])
+
+
+def _timeout(step: _Step) -> None:
+    step.raises = subprocess.TimeoutExpired("cmake", 120)
+
+
+def _no_cmake(step: _Step) -> None:
+    step.raises = FileNotFoundError("no cmake")
+
+
+def _cmake_error(step: _Step) -> None:
+    step.result = subprocess.CompletedProcess(
+        [], 1, stdout="", stderr=NOTICE + "CMake Error: Invalid BOARD\n"
+    )
+
+
+def _silent_failure(step: _Step) -> None:
+    step.edt = None
+    step.result = subprocess.CompletedProcess([], 2, stdout="", stderr=NOTICE)
+
+
+def _stdout_only_failure(step: _Step) -> None:
+    """The end of stdout when stderr has only the notice."""
+    stdout = "".join(f"line {i}\n" for i in range(1, 13))
+    step.edt = None
+    step.result = subprocess.CompletedProcess([], 1, stdout=stdout, stderr=NOTICE)
+
+
+def _denied(method: str) -> Callable[[_Step], None]:
+    """A build folder the user can't write to: Path.`method` fails."""
+
+    def _setup(step: _Step) -> None:
+        def _raise(*args: Any, **kwargs: Any) -> None:
+            raise PermissionError("denied")
+
+        step.monkeypatch.setattr(Path, method, _raise)
+
+    return _setup
+
+
+def _no_pickle(step: _Step) -> None:
+    step.edt = None
+
+
+def _broken_pickle(step: _Step) -> None:
+    step.edt = b"not a pickle"
+
+
+def _stale_pickle(step: _Step) -> None:
+    """A run that writes no pickle leaves an earlier run's."""
+    out = CORE.relative_build_path(".zephyr_dts") / "zephyr"
+    out.mkdir(parents=True)
+    (out / "edt.pickle").write_bytes(pickle.dumps({"nodes": "earlier board"}))
+    step.edt = None
+
+
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        (_timeout, "Zephyr's devicetree step timed out"),
+        (_no_cmake, "can't run CMake: no cmake"),
+        (_cmake_error, "CMake Error: Invalid BOARD"),
+        (_silent_failure, "CMake exit code 2"),
+        (_stdout_only_failure, "line 3\nline 4\n(.|\n)*line 12$"),
+        pytest.param(
+            _denied("unlink"), "can't prepare the run: denied", id="unlink_denied"
+        ),
+        pytest.param(
+            _denied("mkdir"), "can't prepare the run: denied", id="mkdir_denied"
+        ),
+        pytest.param(
+            _denied("touch"), "can't prepare the run: denied", id="touch_denied"
+        ),
+        (_no_pickle, "can't read .*edt.pickle: "),
+        (_broken_pickle, "can't read .*edt.pickle: "),
+        (_stale_pickle, "can't read .*edt.pickle: "),
+    ],
+)
+def test_get_edt_failures(
+    step: _Step, setup: Callable[[_Step], None], message: str
+) -> None:
+    setup(step)
+    with pytest.raises(
+        EsphomeError, match=f"Can't read the devicetree of board '{BOARD}': {message}"
+    ):
+        _get_edt(BOARD)
+    assert BOARD not in CORE.data[KEY_ZEPHYR][KEY_BOARD_EDT_CACHE]
+
+
+def _second_build(board: str = BOARD) -> Any:
+    """`board`'s devicetree in a new build: the per-build cache is empty."""
+    CORE.data[KEY_ZEPHYR][KEY_BOARD_EDT_CACHE] = {}
+    return _get_edt(board)
+
+
+def test_get_edt_reuses_the_last_run(step: _Step) -> None:
+    """A new build with no input changed loads the last run's pickle without CMake."""
+    _get_edt(BOARD)
+    step.edt = {"nodes": "not read"}
+    assert _second_build() == {"nodes": 1}
+    assert len(step.calls) == 1
+    # Still loaded before unpickling
+    assert step.edtlib_bases == [step.workspace / "zephyr"] * 2
+
+
+def test_get_edt_reuses_a_board_without_revision_cmake(step: _Step) -> None:
+    """Most boards have none; Zephyr then doesn't read it."""
+    step.revision.unlink()
+    _get_edt(BOARD)
+    _second_build()
+    assert len(step.calls) == 1
+
+
+def test_get_edt_reruns_when_revision_cmake_is_added(
+    step: _Step, caplog: pytest.LogCaptureFixture
+) -> None:
+    step.revision.unlink()
+    _get_edt(BOARD)
+    # Written before the last run, so only the input list shows it
+    step.revision.write_text("")
+    touch(step.revision, -10)
+    with caplog.at_level(logging.INFO, logger=dts_lookup.__name__):
+        _second_build()
+    assert len(step.calls) == 2
+    assert re.search(
+        "input files added or gone: .*revision.cmake$", caplog.text, re.MULTILINE
+    )
+
+
+def _out_dir() -> Path:
+    return CORE.relative_build_path(".zephyr_dts") / "zephyr"
+
+
+def _build_info() -> Path:
+    return CORE.relative_build_path(".zephyr_dts") / "build_info.yml"
+
+
+def _args_file() -> Path:
+    return CORE.relative_build_path(".zephyr_dts") / "esphome_dts_args.json"
+
+
+def _edit_args(**changes: Any) -> None:
+    args = json.loads(_args_file().read_text())
+    _args_file().write_text(json.dumps(args | changes))
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (
+            lambda s: touch(s.dts, 10),
+            re.escape(str(Path("boards dir") / f"{BOARD}.dts")) + " changed",
+        ),
+        (lambda s: touch(s.dtsi, 10), "soc.dtsi changed"),
+        (lambda s: touch(s.binding, 10), "st,stm32-uart.yaml changed"),
+        (lambda s: touch(s.gen_edt, 10), "gen_edt.py changed"),
+        # The board's default revision, and so its overlay files
+        (
+            lambda s: touch(s.board_ymls[0], 10),
+            re.escape(str(Path("boards dir") / "board.yml")) + " changed",
+        ),
+        (
+            lambda s: touch(s.board_ymls[1], 10),
+            re.escape(str(Path("extension") / BOARD / "board.yml")) + " changed",
+        ),
+        (lambda s: touch(s.revision, 10), "revision.cmake changed"),
+        # Zephyr then picks another revision; a gone file has no time to compare
+        (
+            lambda s: s.revision.unlink(),
+            "input files added or gone: .*revision.cmake$",
+        ),
+        # A project was fetched
+        (
+            lambda s: touch(s.west_config, 10),
+            re.escape(str(Path(".west") / "config")) + " changed",
+        ),
+        (lambda s: s.dtsi.unlink(), "can't check .*soc.dtsi: "),
+        (lambda s: _args_file().unlink(), "no finished earlier run$"),
+        (
+            lambda s: _args_file().write_text("{"),
+            "can't read .*esphome_dts_args.json: Expecting",
+        ),
+        # Another version's fields
+        (
+            lambda s: _args_file().write_text('{"cmd": []}'),
+            "esphome_dts_args.json has unexpected contents$",
+        ),
+        (
+            lambda s: _args_file().write_text("[]"),
+            "esphome_dts_args.json has unexpected contents$",
+        ),
+        (
+            lambda s: _edit_args(inputs=5),
+            "esphome_dts_args.json has unexpected contents$",
+        ),
+        (
+            lambda s: _edit_args(inputs=[5]),
+            "esphome_dts_args.json has unexpected contents$",
+        ),
+        (lambda s: _edit_args(cmd=[]), "the board or CMake arguments changed$"),
+        (
+            lambda s: s.monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "b.overlay"),
+            "the environment changed$",
+        ),
+        (
+            lambda s: (_out_dir() / "edt.pickle").unlink(),
+            "the last run's output is incomplete: .*edt.pickle",
+        ),
+        (
+            lambda s: (_out_dir() / "zephyr.dts.d").unlink(),
+            "the last run's output is incomplete: .*zephyr.dts.d",
+        ),
+        (
+            lambda s: (_out_dir() / "zephyr.dts.d").write_text("garbage\n"),
+            "the last run's output is incomplete: zephyr.dts.d lists no sources$",
+        ),
+        (
+            lambda s: (_out_dir() / "dts_bindings_used.txt").unlink(),
+            "the last run's output is incomplete: .*dts_bindings_used.txt",
+        ),
+        (
+            lambda s: _build_info().unlink(),
+            "the last run's output is incomplete: .*build_info.yml",
+        ),
+        (
+            lambda s: _build_info().write_text("cmake: {}\n"),
+            "build_info.yml lists no board folder: KeyError",
+        ),
+        (
+            lambda s: _build_info().write_text("cmake:\n  board:\n    path: []\n"),
+            "build_info.yml lists no board folder$",
+        ),
+        (
+            lambda s: _build_info().write_text("cmake:\n  board:\n    path: [1]\n"),
+            "build_info.yml lists no board folder$",
+        ),
+        (
+            lambda s: _build_info().write_text(""),
+            "build_info.yml lists no board folder: TypeError",
+        ),
+        (
+            lambda s: _build_info().write_text("[1"),
+            "build_info.yml lists no board folder: ParserError",
+        ),
+        (
+            lambda s: (_out_dir() / "edt.pickle").write_bytes(b"not a pickle"),
+            "can't read .*edt.pickle: ",
+        ),
+        # Corrupt in a way that raises TypeError, not UnpicklingError
+        (
+            lambda s: (_out_dir() / "edt.pickle").write_bytes(b"}]]s."),
+            "can't read .*edt.pickle: .*'list'",
+        ),
+    ],
+)
+def test_get_edt_reruns_when_an_input_changed(
+    step: _Step,
+    caplog: pytest.LogCaptureFixture,
+    change: Callable[[_Step], None],
+    reason: str,
+) -> None:
+    _get_edt(BOARD)
+    change(step)
+    step.edt = {"nodes": 2}
+    with caplog.at_level(logging.INFO, logger=dts_lookup.__name__):
+        assert _second_build() == {"nodes": 2}
+    assert len(step.calls) == 2
+    assert any(
+        r.levelno == logging.INFO
+        and re.search(
+            f"^Reading the devicetree of board {BOARD}: .*{reason}", r.getMessage()
+        )
+        for r in caplog.records
+    )
+
+
+def test_get_edt_reruns_for_another_board(step: _Step) -> None:
+    """The rerun's arguments are saved, so the build after it reuses it."""
+    _get_edt(BOARD)
+    _second_build("nucleo_c562re")
+    _second_build("nucleo_c562re")
+    assert [cmd[1] for cmd, _ in step.calls] == [
+        f"-DBOARD={BOARD}",
+        "-DBOARD=nucleo_c562re",
+    ]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PWD",
+        "OLDPWD",
+        "HOSTNAME",
+        "SHLVL",
+        "_",
+        "SSH_CONNECTION",
+        "VSCODE_IPC_HOOK_CLI",
+        "WSL_INTEROP",
+        "TERM_SESSION_ID",
+        "WT_SESSION",
+        "EFC_1404_1592913036",
+    ],
+)
+def test_get_edt_reuses_across_sessions(
+    step: _Step, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Session variables Zephyr doesn't read don't cause a rerun."""
+    monkeypatch.setenv(name, "first session")
+    _get_edt(BOARD)
+    monkeypatch.setenv(name, "second session")
+    _second_build()
+    assert len(step.calls) == 1
+
+
+def test_get_edt_saves_no_environment_values(
+    step: _Step, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a hash of the environment is written; it may hold secrets."""
+    monkeypatch.setenv("SOME_TOKEN", "secret-value")
+    _get_edt(BOARD)
+    assert "secret-value" not in _args_file().read_text()
+
+
+def test_get_edt_failed_run_leaves_nothing_to_reuse(step: _Step) -> None:
+    """A run that fails after Zephyr wrote edt.pickle; the next build runs again."""
+    _get_edt(BOARD)
+    touch(step.dts, 10)
+    _cmake_error(step)
+    with pytest.raises(EsphomeError, match="Invalid BOARD"):
+        _second_build()
+    assert not _args_file().exists()
+    assert (_out_dir() / "edt.pickle").exists()
+
+    step.result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+    _second_build()
+    assert len(step.calls) == 3
+
+
+def test_get_edt_when_the_run_args_cant_be_saved(
+    step: _Step, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The devicetree is still returned; only the next build pays a rerun."""
+
+    def _fail(path: Path, text: str) -> None:
+        raise EsphomeError(f"Could not write file at {path}") from OSError("disk full")
+
+    monkeypatch.setattr(dts_lookup, "write_file", _fail)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert "disk full); the next build reads the devicetree again" in caplog.text
+    _second_build()
+    assert len(step.calls) == 2
+
+
+def test_get_edt_when_the_input_files_cant_be_listed(
+    step: _Step, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The devicetree is still returned; only the next build pays a rerun."""
+
+    def _fail(out_dir: Path) -> list[Path]:
+        raise ValueError("zephyr.dts.d lists no sources")
+
+    monkeypatch.setattr(dts_lookup, "_input_files", _fail)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert not _args_file().exists()
+    assert (
+        "Can't list the devicetree step's input files (zephyr.dts.d lists no "
+        "sources); the next build reads the devicetree again"
+    ) in caplog.text
+
+
+def test_get_edt_without_a_variant() -> None:
+    CORE.data[KEY_ZEPHYR] = {}
+    with pytest.raises(EsphomeError, match="This build has no Zephyr variant"):
+        _get_edt(BOARD)
+
+
+def _edtlib_src(base: Path) -> Path:
+    src = base / "scripts" / "dts" / "python-devicetree" / "src"
+    src.mkdir(parents=True)
+    return src
+
+
+def test_load_edtlib_imports_the_workspace_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = _edtlib_src(tmp_path)
+    (src / "devicetree").mkdir()
+    (src / "devicetree" / "__init__.py").write_text("")
+    (src / "devicetree" / "edtlib.py").write_text(f"WHERE = {str(src)!r}\n")
+    # Copies, so another workspace's loaded copy is dropped and the test leaves none
+    monkeypatch.setattr(
+        sys, "modules", {**sys.modules, "devicetree": ModuleType("devicetree")}
+    )
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+    assert str(src) == _load_edtlib(tmp_path).WHERE
+    assert str(src.resolve()) not in sys.path
+
+
+def test_load_edtlib_with_a_broken_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _edtlib_src(tmp_path)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "modules", dict(sys.modules))
+    with pytest.raises(_DtsReadError, match="can't load edtlib from .*: "):
+        _load_edtlib(tmp_path)
+
+
+def test_load_edtlib_without_the_workspace_copy(tmp_path: Path) -> None:
+    with pytest.raises(_DtsReadError, match="has no devicetree library"):
+        _load_edtlib(tmp_path)
+
+
+def test_cached_for_board_builds_once_per_board_and_name() -> None:
+    CORE.data[KEY_ZEPHYR] = {}
+    built: list[tuple[str, Hashable]] = []
+
+    def lookup(board: str, name: Hashable, value: object) -> object:
+        def build() -> object:
+            built.append((board, name))
+            return value
+
+        return _cached_for_board(board, name, build)
+
+    for _ in range(2):
+        assert lookup(BOARD, "a", [1]) == [1]
+        # A different name or board is a different lookup
+        assert lookup(BOARD, ("b", "x"), [2]) == [2]
+        assert lookup("other_board", "a", [3]) == [3]
+        # None is a result too
+        assert lookup(BOARD, "none", None) is None
+    assert built == [
+        (BOARD, "a"),
+        (BOARD, ("b", "x")),
+        ("other_board", "a"),
+        (BOARD, "none"),
+    ]
+
+
+def test_cached_for_board_keeps_nothing_when_build_raises() -> None:
+    CORE.data[KEY_ZEPHYR] = {}
+
+    def build() -> object:
+        raise EsphomeError("no devicetree")
+
+    with pytest.raises(EsphomeError, match="no devicetree"):
+        _cached_for_board(BOARD, "a", build)
+    assert CORE.data[KEY_ZEPHYR][KEY_BOARD_LOOKUP_CACHE] == {}
 
 
 class _FakeReg:
@@ -68,54 +685,376 @@ class _FakeReg:
         self.size = size
 
 
-class _FakeNode:
-    def __init__(
-        self,
-        labels: list[str] | None = None,
-        status: str = "okay",
-        compats: list[str] | None = None,
-        label: str | None = None,
-        regs: list[_FakeReg] | None = None,
-        parent: _FakeNode | None = None,
-        buses: list[str] | None = None,
-        pinctrls: list[object] | None = None,
-        aliases: list[str] | None = None,
-        binding_path: str | None = None,
-        children: dict[str, _FakeNode] | None = None,
-        props: dict[str, object] | None = None,
-    ) -> None:
-        self.labels = labels or []
-        self.status = status
-        self.compats = compats or []
-        self.label = label
-        self.regs = regs or []
-        self.parent = parent
-        self.buses = buses or []
-        self.pinctrls = pinctrls or []
-        self.aliases = aliases or []
-        self.binding_path = binding_path
-        self.children = children or {}
-        self.props = props or {}
-
-
 class _FakeProp:
     def __init__(self, val: object) -> None:
         self.val = val
 
 
+class _FakeNode:
+    def __init__(
+        self,
+        labels: list[str] | None = None,
+        buses: list[str] | None = None,
+        status: str = "okay",
+        path: str = "/soc/serial@40004400",
+        compats: list[str] | None = None,
+        aliases: list[str] | None = None,
+        binding_path: str | None = None,
+        *,
+        classes: list[str] | None = None,
+        label: str | None = None,
+        regs: list[_FakeReg] | None = None,
+        parent: _FakeNode | None = None,
+        pinctrls: list[object] | None = None,
+        children: dict[str, _FakeNode] | None = None,
+        props: dict[str, object] | None = None,
+    ) -> None:
+        self.labels = labels or []
+        self.buses = buses or []
+        self.status = status
+        self.path = path
+        self.compats = compats or []
+        self.aliases = aliases or []
+        self.binding_path = binding_path
+        self.classes = classes or []
+        self.label = label
+        self.regs = regs or []
+        self.parent = parent
+        self.pinctrls = pinctrls or []
+        self.children = children or {}
+        self.props = props or {}
+
+
 class _FakeEdt:
     def __init__(
-        self, nodes: list[_FakeNode], console: _FakeNode | None = None
+        self,
+        nodes: list[_FakeNode],
+        chosen_nodes: dict[str, _FakeNode] | None = None,
     ) -> None:
-        self.scc_order = list(nodes)
-        self._console = console
+        self._nodes = nodes
+        self.chosen_nodes = chosen_nodes or {}
+        self.label2node = {label: node for node in nodes for label in node.labels}
+        self.scans = 0
+
+    @property
+    def nodes(self) -> list[_FakeNode]:
+        self.scans += 1
+        return self._nodes
 
     def chosen_node(self, name: str) -> _FakeNode | None:
-        return self._console if name == "zephyr,console" else None
+        return self.chosen_nodes.get(name)
+
+
+@pytest.fixture
+def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _FakeEdt]:
+    """Give every board the devicetree passed in."""
+
+    def _set(
+        nodes: list[_FakeNode], chosen_nodes: dict[str, _FakeNode] | None = None
+    ) -> _FakeEdt:
+        CORE.data[KEY_ZEPHYR] = {}
+        edt = _FakeEdt(nodes, chosen_nodes or {})
+        monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+        return edt
+
+    return _set
+
+
+def _uart(label: str, status: str = "okay") -> _FakeNode:
+    return _FakeNode([label], ["uart"], status)
+
+
+def test_bus_node_labels_enabled_first(board_edt: Callable[..., _FakeEdt]) -> None:
+    board_edt(
+        [
+            _uart("usart3", "disabled"),
+            _uart("usart10"),
+            _uart("usart2"),
+            _uart("lpuart1"),
+            _uart("usart10", "disabled"),
+            _uart("usart1", "disabled"),
+            # Another bus
+            _FakeNode(["i2c1"], ["i2c"]),
+        ]
+    )
+    # Numbers compare as numbers: usart2 before usart10
+    assert _bus_node_labels(BOARD, "uart") == [
+        "lpuart1",
+        "usart2",
+        "usart10",
+        "usart1",
+        "usart3",
+    ]
+    assert _bus_node_labels(BOARD, "i2c") == ["i2c1"]
+
+
+@pytest.mark.parametrize(
+    ("chosen_as", "listed"),
+    [
+        ((), "/soc/serial@40004800"),
+        (("zephyr,console",), "/soc/serial@40004800 (zephyr,console)"),
+        # Every name a node is chosen as
+        (
+            ("zephyr,console", "zephyr,shell-uart"),
+            "/soc/serial@40004800 (zephyr,console, zephyr,shell-uart)",
+        ),
+    ],
+)
+def test_bus_nodes_without_a_label_warn_once(
+    board_edt: Callable[..., _FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    chosen_as: tuple[str, ...],
+    listed: str,
+) -> None:
+    chosen = _FakeNode([], ["uart"], path="/soc/serial@40004800")
+    edt = board_edt(
+        [
+            _uart("usart1"),
+            _FakeNode([], ["uart"]),
+            chosen,
+            # Another bus: not listed
+            _FakeNode([], ["i2c"], path="/soc/i2c@40005400"),
+        ],
+        dict.fromkeys(chosen_as, chosen),
+    )
+    for _ in range(2):
+        assert _bus_node_labels(BOARD, "uart") == ["usart1"]
+    message = "ESPHome can't use these uart nodes, which have no label"
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        f"Board '{BOARD}': {message}: /soc/serial@40004400, {listed}"
+    ]
+    assert edt.scans == 1
+
+
+def _rng(label: str, status: str = "okay") -> _FakeNode:
+    return _FakeNode([label], [], status=status, compats=["st,stm32-rng"])
+
+
+@pytest.mark.parametrize(
+    ("nodes", "compat", "expected"),
+    [
+        # The SoC file ships it disabled; the variant enables it
+        ([_FakeNode(["usart1"], []), _rng("rng", "disabled")], "st,stm32-rng", "rng"),
+        ([_rng("rng")], "st,stm32-rng", "rng"),
+        # A matching node without a label can't be referenced
+        (
+            [_FakeNode([], [], compats=["st,stm32-rng"]), _rng("rng2")],
+            "st,stm32-rng",
+            "rng2",
+        ),
+        ([_FakeNode(["usart1"], [])], "st,stm32-rng", None),
+        # Another vendor's compatible
+        (
+            [_rng("rng"), _FakeNode(["trng"], [], compats=["nxp,els-trng"])],
+            "nxp,els-trng",
+            "trng",
+        ),
+    ],
+)
+def test_rng_node_label(
+    board_edt: Callable[..., _FakeEdt],
+    nodes: list[_FakeNode],
+    compat: str,
+    expected: str | None,
+) -> None:
+    edt = board_edt(nodes)
+    # Read once per board and compatible
+    for _ in range(2):
+        assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
+    assert edt.scans == 1
+
+
+@pytest.mark.parametrize(
+    ("entropy", "expected"),
+    [
+        # Zephyr's own choice, whatever its compatible
+        (_FakeNode(["trng"], [], compats=["nxp,els-trng"]), "trng"),
+        # One without a label can't be referenced: the compatible's node
+        (_FakeNode([], [], compats=["st,stm32-rng"]), "rng"),
+    ],
+)
+def test_rng_node_label_from_zephyr_entropy(
+    board_edt: Callable[..., _FakeEdt], entropy: _FakeNode, expected: str
+) -> None:
+    edt = board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
+    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    # The chosen node is read once too
+    edt.chosen_nodes = {}
+    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+
+
+_WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml"
+
+
+@pytest.mark.parametrize(
+    ("nodes", "expected"),
+    [
+        # The board already aliases watchdog0 to an enabled node
+        ([_FakeNode(["wdt0"], [], aliases=["watchdog0"])], ("wdt0", True)),
+        ([_FakeNode([], [], aliases=["watchdog0"])], (None, True)),
+        # STM32 shape: a watchdog node exists, found by its binding, but nothing
+        # aliases it
+        (
+            [
+                _FakeNode(
+                    ["uart0"], [], binding_path="/zephyr/dts/bindings/serial/x.yaml"
+                ),
+                _FakeNode([], [], binding_path=_WDT_BINDING),
+                _FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
+            ],
+            ("wwdg", False),
+        ),
+        # An alias on a disabled node doesn't count as working
+        (
+            [
+                _FakeNode(
+                    ["wwdg"],
+                    [],
+                    status="disabled",
+                    aliases=["watchdog0"],
+                    binding_path=_WDT_BINDING,
+                )
+            ],
+            ("wwdg", False),
+        ),
+        # The board's alias wins over a guess even when its node is disabled
+        (
+            [
+                _FakeNode(["wdt30"], [], status="disabled", binding_path=_WDT_BINDING),
+                _FakeNode(
+                    ["wdt31"],
+                    [],
+                    status="disabled",
+                    aliases=["watchdog0"],
+                    binding_path=_WDT_BINDING,
+                ),
+            ],
+            ("wdt31", False),
+        ),
+        # Without an alias, an enabled watchdog before a disabled one listed first
+        (
+            [
+                _FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
+                _FakeNode(["iwdg"], [], binding_path=_WDT_BINDING),
+            ],
+            ("iwdg", False),
+        ),
+        ([_FakeNode(["uart0"], [])], (None, False)),
+    ],
+)
+def test_watchdog_node_label(
+    board_edt: Callable[..., _FakeEdt],
+    nodes: list[_FakeNode],
+    expected: tuple[str | None, bool],
+) -> None:
+    edt = board_edt(nodes)
+    assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    scans = edt.scans
+    # Read once per board
+    assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    assert edt.scans == scans
+
+
+@pytest.mark.parametrize(
+    ("others", "expected", "instead"),
+    [
+        ([_FakeNode(["iwdg"], [], binding_path=_WDT_BINDING)], "iwdg", "iwdg"),
+        ([], None, "no watchdog"),
+    ],
+)
+def test_watchdog_node_label_unlabeled_alias(
+    board_edt: Callable[..., _FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    others: list[_FakeNode],
+    expected: str | None,
+    instead: str,
+) -> None:
+    """A disabled aliased node without a label can't be enabled: the guess, with a warning."""
+    aliased = _FakeNode(
+        [],
+        [],
+        status="disabled",
+        aliases=["watchdog0"],
+        binding_path=_WDT_BINDING,
+        path="/soc/watchdog@40003000",
+    )
+    board_edt([aliased, *others])
+    with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
+        # Warns once however often it is asked
+        for _ in range(2):
+            assert get_watchdog_node_label("nucleo_c5a3zg") == (expected, False)
+    message = (
+        "Board 'nucleo_c5a3zg': its watchdog0 alias names /soc/watchdog@40003000, "
+        f"which is disabled and has no label to enable it by; using {instead} instead"
+    )
+    assert [r.getMessage() for r in caplog.records] == [message]
+
+
+def _console(node: _FakeNode | None) -> dict[str, _FakeNode]:
+    return {} if node is None else {"zephyr,console": node}
+
+
+@pytest.mark.parametrize(
+    ("console", "expected"),
+    [(_uart("usart2"), "usart2"), (_FakeNode([], []), None), (None, None)],
+)
+def test_console_uart_label(
+    board_edt: Callable[..., _FakeEdt],
+    console: _FakeNode | None,
+    expected: str | None,
+) -> None:
+    board_edt([], _console(console))
+    assert get_console_uart_label("nucleo_c5a3zg") == expected
+
+
+@pytest.mark.parametrize(
+    ("console", "labels"),
+    [
+        # UART0 is the console whatever its name
+        (_uart("usart2"), ["usart2", "lpuart1", "usart1"]),
+        # No console, or one without a label: every UART from UART0
+        (None, ["lpuart1", "usart2", "usart1"]),
+        (_FakeNode([], []), ["lpuart1", "usart2", "usart1"]),
+    ],
+)
+def test_resolve_uart_node_label(
+    board_edt: Callable[..., _FakeEdt], console: _FakeNode | None, labels: list[str]
+) -> None:
+    """After the console, the UARTs by label, enabled ones first."""
+    edt = board_edt(
+        [_uart("usart1", "disabled"), _uart("usart2"), _uart("lpuart1")],
+        _console(console),
+    )
+    for _ in range(2):
+        assert [
+            resolve_uart_node_label("nucleo_c5a3zg", f"UART{i}") for i in range(3)
+        ] == labels
+    # The UART map is worked out once
+    assert edt.scans == 1
+
+
+def test_resolve_uart_node_label_rejects_a_missing_uart(
+    board_edt: Callable[..., _FakeEdt],
+) -> None:
+    console = _uart("usart2")
+    board_edt([console, _uart("lpuart1")], _console(console))
+    with pytest.raises(
+        EsphomeError,
+        match=r"no 'UART2': its devicetree has 2 UART\(s\): UART0=usart2, UART1=lpuart1$",
+    ):
+        resolve_uart_node_label("nucleo_c5a3zg", "UART2")
+
+
+def test_resolve_uart_node_label_on_a_board_without_uarts(
+    board_edt: Callable[..., _FakeEdt],
+) -> None:
+    board_edt([])
+    with pytest.raises(EsphomeError, match=r"0 UART\(s\): none$"):
+        resolve_uart_node_label("nucleo_c5a3zg", "UART0")
 
 
 # ---------------------------------------------------------------------------
-# resolve_zephyr_bus -- explicit override parameter
+# Aligned's lookups
 # ---------------------------------------------------------------------------
 
 
@@ -126,27 +1065,6 @@ def _bundled_zephyr_base(tmp_path: Path) -> Path:
     return base
 
 
-def test_load_edtlib_imports_the_workspace_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    zephyr_base = _bundled_zephyr_base(tmp_path)
-    src = zephyr_base / "scripts" / "dts" / "python-devicetree" / "src"
-    (src / "devicetree").mkdir()
-    (src / "devicetree" / "__init__.py").write_text("")
-    (src / "devicetree" / "edtlib.py").write_text(f"WHERE = {str(src)!r}\n")
-    # A copy, so the modules the import adds don't outlive the test
-    monkeypatch.setattr(
-        sys, "modules", {**sys.modules, "devicetree": ModuleType("devicetree")}
-    )
-    monkeypatch.setattr(sys, "path", list(sys.path))
-
-    edtlib = dts_lookup._load_edtlib(zephyr_base)
-
-    assert edtlib is not None
-    assert str(src) == edtlib.WHERE
-    assert str(src.resolve()) not in sys.path
-
-
 def test_load_edtlib_reports_a_broken_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -155,11 +1073,6 @@ def test_load_edtlib_reports_a_broken_copy(
     monkeypatch.setattr(sys, "modules", {**sys.modules, "devicetree": None})
     with pytest.raises(dts_lookup._DtsReadError, match="can't load edtlib from .*: "):
         dts_lookup._load_edtlib(zephyr_base)
-
-
-def test_load_edtlib_without_the_workspace_copy(tmp_path: Path) -> None:
-    with pytest.raises(dts_lookup._DtsReadError, match="has no devicetree library"):
-        dts_lookup._load_edtlib(tmp_path)
 
 
 def test_resolve_zephyr_bus_returns_explicit_override(
@@ -195,16 +1108,11 @@ def test_resolve_zephyr_bus_error_hint_uses_caller_supplied_override_key(
         resolve_zephyr_bus("spi", "unknown_board", override_key="interface")
 
 
-# ---------------------------------------------------------------------------
-# _find_board_dir / _find_dts_file -- real fixture board tree
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def fake_zephyr_base(tmp_path: Path) -> Path:
     """Build a minimal boards/ tree mimicking HWMv2 layout, including a board
     with two qualifier-suffixed .dts files (like esp32c6_devkitc's hpcore/lpcore)
-    to exercise the qualifier-disambiguation fix in _find_dts_file, and a board
+    to exercise the qualifier-disambiguation fix in _find_board_yaml, and a board
     whose qualified filenames repeat the <soc> segment (like rpi_pico's plain/
     w/mcuboot family and nRF54L15's multi-die DK) to exercise
     _find_qualified_file's <board>_<soc>_<qualifier> match.
@@ -274,206 +1182,6 @@ def fake_zephyr_base(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_find_board_dir_locates_vendor_subfolder(fake_zephyr_base: Path) -> None:
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    result = _find_board_dir(fake_zephyr_base, "esp32h2_devkitm/esp32h2")
-    assert result == fake_zephyr_base / "boards" / "espressif" / "esp32h2_devkitm"
-
-
-def test_find_board_dir_returns_none_for_unknown_board(fake_zephyr_base: Path) -> None:
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert _find_board_dir(fake_zephyr_base, "no_such_board/soc") is None
-
-
-def test_find_board_dir_skips_a_board_extension(
-    fake_zephyr_base: Path, tmp_path: Path
-) -> None:
-    """A board_source: extension has no devicetree, so the framework's board is used."""
-    extension = tmp_path / "board_root" / "boards" / "custom" / "esp32h2_devkitm"
-    extension.mkdir(parents=True)
-    (extension / "board.yml").write_text("board:\n  extend: esp32h2_devkitm\n")
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    CORE.data[KEY_ZEPHYR][KEY_BOARD_ROOT] = tmp_path / "board_root"
-    result = _find_board_dir(fake_zephyr_base, "esp32h2_devkitm/esp32h2")
-    assert result == fake_zephyr_base / "boards" / "espressif" / "esp32h2_devkitm"
-
-
-def test_find_board_dir_strips_revision_suffix(fake_zephyr_base: Path) -> None:
-    """A "@<revision>" suffix must not leak into the vendor-folder scan -- otherwise
-    a revisioned board string would never resolve to its directory."""
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    result = _find_board_dir(fake_zephyr_base, "esp32h2_devkitm@1.0.0/esp32h2")
-    assert result == fake_zephyr_base / "boards" / "espressif" / "esp32h2_devkitm"
-
-
-def test_find_dts_file_two_part_board_string(fake_zephyr_base: Path) -> None:
-    board_dir = fake_zephyr_base / "boards" / "espressif" / "esp32h2_devkitm"
-    result = _find_dts_file(board_dir, "esp32h2_devkitm/esp32h2")
-    assert result == board_dir / "esp32h2_devkitm.dts"
-
-
-def test_find_dts_file_strips_revision_suffix(fake_zephyr_base: Path) -> None:
-    """The base .dts file is never revision-suffixed -- a "@<revision>" on the bare
-    name must be stripped before building the candidate filename."""
-    board_dir = fake_zephyr_base / "boards" / "espressif" / "esp32h2_devkitm"
-    result = _find_dts_file(board_dir, "esp32h2_devkitm@1.0.0/esp32h2")
-    assert result == board_dir / "esp32h2_devkitm.dts"
-
-
-def test_find_dts_file_picks_correct_qualifier_not_first_glob_match(
-    fake_zephyr_base: Path,
-) -> None:
-    """Regression test: a board directory with two .dts files (hpcore/lpcore) must
-    resolve to the one matching the board string's qualifier segment, not whichever
-    file glob() happens to list first (filesystem order is not alphabetical/stable).
-    """
-    board_dir = fake_zephyr_base / "boards" / "espressif" / "esp32c6_devkitc"
-    result = _find_dts_file(board_dir, "esp32c6_devkitc/esp32c6/hpcore")
-    assert result == board_dir / "esp32c6_devkitc_hpcore.dts"
-
-    result_lp = _find_dts_file(board_dir, "esp32c6_devkitc/esp32c6/lpcore")
-    assert result_lp == board_dir / "esp32c6_devkitc_lpcore.dts"
-
-
-def test_find_dts_file_falls_back_to_glob_when_unambiguous(tmp_path: Path) -> None:
-    board_dir = tmp_path / "only_board"
-    board_dir.mkdir()
-    (board_dir / "only_board.dts").write_text("/* only */")
-    result = _find_dts_file(board_dir, "only_board/soc")
-    assert result == board_dir / "only_board.dts"
-
-
-def test_find_dts_file_guesses_nothing_among_several(tmp_path: Path) -> None:
-    """With several .dts files and no name match, a guess could read another core's
-    tree."""
-    board_dir = tmp_path / "only_board"
-    board_dir.mkdir()
-    (board_dir / "renamed.dts").write_text("")
-    (board_dir / "other.dts").write_text("")
-    assert _find_dts_file(board_dir, "only_board/soc") is None
-
-
-def test_find_dts_file_doubled_soc_segment_picks_qualified_variant(
-    fake_zephyr_base: Path,
-) -> None:
-    """Regression test for the rpi_pico/rp2040/mcuboot bug: when the qualified
-    filename repeats the <soc> segment (rpi_pico_rp2040_mcuboot.dts, not
-    rpi_pico_mcuboot.dts), it must still be found -- not silently fall through to
-    the plain board's rpi_pico.dts."""
-    board_dir = fake_zephyr_base / "boards" / "raspberrypi" / "rpi_pico"
-    result = _find_dts_file(board_dir, "rpi_pico/rp2040/mcuboot")
-    assert result == board_dir / "rpi_pico_rp2040_mcuboot.dts"
-
-    result_w = _find_dts_file(board_dir, "rpi_pico_rp2040_w/rp2040/mcuboot")
-    assert result_w == board_dir / "rpi_pico_rp2040_w_mcuboot.dts"
-
-
-def test_find_dts_file_doubled_soc_segment_bare_board_picks_plain(
-    fake_zephyr_base: Path,
-) -> None:
-    """The default (no qualifier) board string must still resolve to the plain
-    board file, not accidentally match a qualified variant."""
-    board_dir = fake_zephyr_base / "boards" / "raspberrypi" / "rpi_pico"
-    result = _find_dts_file(board_dir, "rpi_pico/rp2040")
-    assert result == board_dir / "rpi_pico.dts"
-
-
-def test_find_dts_file_doubled_soc_segment_disambiguates_among_many_neighbors(
-    fake_zephyr_base: Path,
-) -> None:
-    """nrf54l15dk-shaped case: several qualified variants share a long common
-    prefix (nrf54l15dk_nrf54l15_cpuapp vs. _cpuapp_ns vs. _cpuflpr vs. _cpuflpr_xip,
-    plus sibling die revisions nrf54l05/nrf54l10) -- must match exactly, not a
-    neighbor with the same prefix."""
-    board_dir = fake_zephyr_base / "boards" / "nordic" / "nrf54l15dk"
-    result = _find_dts_file(board_dir, "nrf54l15dk/nrf54l15/cpuapp")
-    assert result == board_dir / "nrf54l15dk_nrf54l15_cpuapp.dts"
-
-    result_ns = _find_dts_file(board_dir, "nrf54l15dk/nrf54l15/cpuapp_ns")
-    assert result_ns == board_dir / "nrf54l15dk_nrf54l15_cpuapp_ns.dts"
-
-    result_l05 = _find_dts_file(board_dir, "nrf54l15dk/nrf54l05/cpuapp")
-    assert result_l05 == board_dir / "nrf54l15dk_nrf54l05_cpuapp.dts"
-
-
-def test_find_dts_file_four_segment_nested_variant(fake_zephyr_base: Path) -> None:
-    """adafruit_feather_nrf52840/nrf52840/sense/uf2 -- a 4-segment identifier from
-    board.yml's nested `variants:` (uf2 nested under sense). Must match the fully
-    qualified file, not the shorter "sense" or "uf2"-only siblings."""
-    board_dir = fake_zephyr_base / "boards" / "adafruit" / "feather_nrf52840"
-
-    result = _find_dts_file(board_dir, "adafruit_feather_nrf52840/nrf52840/sense/uf2")
-    assert result == board_dir / "adafruit_feather_nrf52840_nrf52840_sense_uf2.dts"
-
-    result_sense = _find_dts_file(board_dir, "adafruit_feather_nrf52840/nrf52840/sense")
-    assert result_sense == board_dir / "adafruit_feather_nrf52840_nrf52840_sense.dts"
-
-    result_uf2 = _find_dts_file(board_dir, "adafruit_feather_nrf52840/nrf52840/uf2")
-    assert result_uf2 == board_dir / "adafruit_feather_nrf52840_nrf52840_uf2.dts"
-
-
-def test_find_dts_file_five_segment_cpucluster_and_nested_variant(
-    fake_zephyr_base: Path,
-) -> None:
-    """rpi_pico2/rp2350a/m33/w/mcuboot -- a 5-segment identifier where board.yml's
-    `cpucluster:` attribute (m33) inserts its own path segment on top of two
-    nested variant levels (w, then mcuboot). Must match the fully qualified file."""
-    board_dir = fake_zephyr_base / "boards" / "raspberrypi" / "rpi_pico2"
-
-    result = _find_dts_file(board_dir, "rpi_pico2/rp2350a/m33/w/mcuboot")
-    assert result == board_dir / "rpi_pico2_rp2350a_m33_w_mcuboot.dts"
-
-    result_plain_mcuboot = _find_dts_file(board_dir, "rpi_pico2/rp2350a/m33/mcuboot")
-    assert result_plain_mcuboot == board_dir / "rpi_pico2_rp2350a_m33_mcuboot.dts"
-
-    result_cluster_only = _find_dts_file(board_dir, "rpi_pico2/rp2350a/m33")
-    assert result_cluster_only == board_dir / "rpi_pico2_rp2350a_m33.dts"
-
-
-# Real-world qualifier depths, 1 through 5 total board-string segments (0 through 4
-# "/"-qualifiers after the bare name) -- see the fixtures built above for each
-# shape's real upstream precedent (esp32h2_devkitm: 1 qualifier, esp32c6_devkitc: 2,
-# adafruit_feather_nrf52840: 3, rpi_pico2: 4, the deepest real case). A purpose-built
-# board (rather than reusing those DTS-shape fixtures directly) keeps the qualified
-# filename unambiguous at every depth, isolating "does revision handling regress at
-# this depth" from the soc-dropping/doubled-segment concerns those fixtures target.
-@pytest.mark.parametrize(
-    "qualifiers",
-    [
-        pytest.param([], id="1_segment_no_qualifiers"),
-        pytest.param(["soc"], id="2_segments_1_qualifier"),
-        pytest.param(["soc", "cpu"], id="3_segments_2_qualifiers"),
-        pytest.param(["soc", "sense", "uf2"], id="4_segments_3_qualifiers"),
-        pytest.param(["soc", "m33", "w", "mcuboot"], id="5_segments_4_qualifiers"),
-    ],
-)
-def test_find_board_dir_dts_file_and_revision_overlay_at_each_depth(
-    tmp_path: Path, qualifiers: list[str]
-) -> None:
-    board_dir = tmp_path / "boards" / "acme" / "depth_board"
-    board_dir.mkdir(parents=True)
-    suffix = ("_" + "_".join(qualifiers)) if qualifiers else ""
-    (board_dir / f"depth_board{suffix}.dts").write_text("/* base */")
-    (board_dir / f"depth_board{suffix}_1_0_0.overlay").write_text("/* rev 1.0.0 */")
-
-    board = "depth_board@1.0.0" + "".join(f"/{q}" for q in qualifiers)
-
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    found_board_dir = _find_board_dir(tmp_path, board)
-    assert found_board_dir == board_dir
-
-    dts_file = _find_dts_file(found_board_dir, board)
-    assert dts_file == board_dir / f"depth_board{suffix}.dts"
-
-    overlay = _find_revision_overlay(found_board_dir, board, "1.0.0")
-    assert overlay == board_dir / f"depth_board{suffix}_1_0_0.overlay"
-
-
-# ---------------------------------------------------------------------------
-# _find_board_yaml / get_board_yaml_supported
-# ---------------------------------------------------------------------------
-
-
 def test_find_board_yaml_two_part_board_string(fake_zephyr_base: Path) -> None:
     board_dir = fake_zephyr_base / "boards" / "espressif" / "esp32h2_devkitm"
     (board_dir / "esp32h2_devkitm.yaml").write_text("supported:\n  - uart\n")
@@ -500,6 +1208,20 @@ def test_find_board_yaml_doubled_soc_segment_picks_qualified_variant(
     assert result == board_dir / "rpi_pico_rp2040_mcuboot.yaml"
 
 
+def _board_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, board_dir: Path
+) -> None:
+    """The board folder the devicetree step names in build_info.yml."""
+    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
+    CORE.build_path = tmp_path / "build"
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: None)
+    build_info = _build_info()
+    build_info.parent.mkdir(parents=True, exist_ok=True)
+    build_info.write_text(
+        f"cmake:\n  board:\n    path:\n     - '{board_dir.as_posix()}'\n"
+    )
+
+
 def test_get_board_yaml_supported_end_to_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -508,8 +1230,7 @@ def test_get_board_yaml_supported_end_to_end(
     (boards / "esp32h2_devkitm.yaml").write_text(
         "identifier: esp32h2_devkitm/esp32h2\nsupported:\n  - uart\n  - i2c\n  - adc\n"
     )
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
+    _board_folder(tmp_path, monkeypatch, boards)
     assert get_board_yaml_supported("esp32h2_devkitm/esp32h2") == ["adc", "i2c", "uart"]
 
 
@@ -520,8 +1241,7 @@ def test_get_board_yaml_supported_returns_none_for_malformed_yaml(
     boards = tmp_path / "boards" / "espressif" / "esp32h2_devkitm"
     boards.mkdir(parents=True)
     (boards / "esp32h2_devkitm.yaml").write_text("not: valid: yaml: at: all:")
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
+    _board_folder(tmp_path, monkeypatch, boards)
     assert get_board_yaml_supported("esp32h2_devkitm/esp32h2") is None
 
 
@@ -532,8 +1252,7 @@ def test_get_board_yaml_supported_returns_none_missing_supported_key(
     boards = tmp_path / "boards" / "espressif" / "esp32h2_devkitm"
     boards.mkdir(parents=True)
     (boards / "esp32h2_devkitm.yaml").write_text("identifier: esp32h2_devkitm\n")
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
+    _board_folder(tmp_path, monkeypatch, boards)
     assert get_board_yaml_supported("esp32h2_devkitm/esp32h2") == []
 
 
@@ -544,22 +1263,12 @@ def test_get_board_yaml_supported_is_cached(
     boards.mkdir(parents=True)
     yaml_file = boards / "esp32h2_devkitm.yaml"
     yaml_file.write_text("supported:\n  - uart\n")
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
+    _board_folder(tmp_path, monkeypatch, boards)
 
     assert get_board_yaml_supported("esp32h2_devkitm/esp32h2") == ["uart"]
     yaml_file.unlink()
     # Cached, so removing the file afterward must not change the (cached) result.
     assert get_board_yaml_supported("esp32h2_devkitm/esp32h2") == ["uart"]
-
-
-# ---------------------------------------------------------------------------
-# get_i2c_controller_labels / get_spi_controller_labels /
-# get_uart_controller_labels / get_board_partitions -- via a fake EDT (real
-# edtlib/cpp integration is exercised manually; these functions only touch
-# _get_edt()/_iter_nodes(), so a duck-typed fake node is sufficient and much
-# cheaper than a full DTS+bindings+cpp fixture).
-# ---------------------------------------------------------------------------
 
 
 def test_get_i2c_controller_labels_returns_enabled_then_disabled(
@@ -900,19 +1609,19 @@ def test_get_can_controller_labels_returns_disabled_nodes(
     """Every STM32 SoC dtsi ships its CAN node disabled, so a disabled-only board
     must still report it -- zephyr_can is what enables the node."""
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    nodes = [_FakeNode(labels=["fdcan1"], status="disabled")]
+    nodes = [_FakeNode(labels=["fdcan1"], status="disabled", classes=["can"])]
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: _FakeEdt(nodes))
     assert get_can_controller_labels("some_board") == ["fdcan1"]
 
 
-def test_get_can_controller_labels_matches_bxcan_and_fdcan_only(
+def test_get_can_controller_labels_matches_the_can_class(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """CAN bindings have no bus:, so the name alone does not make a node a CAN."""
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [
-        _FakeNode(labels=["can1"]),
-        _FakeNode(labels=["fdcan2"]),
-        _FakeNode(labels=["can"]),
+        _FakeNode(labels=["can1"], classes=["can"]),
+        _FakeNode(labels=["fdcan2"], classes=["can"]),
         _FakeNode(labels=["scan1"]),
     ]
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: _FakeEdt(nodes))
@@ -963,11 +1672,6 @@ def test_get_board_partitions_skips_nodes_without_label_or_regs(
     assert get_board_partitions("some_board") == [("storage", 0x10000, 0x1000)]
 
 
-# ---------------------------------------------------------------------------
-# _format_size
-# ---------------------------------------------------------------------------
-
-
 def test_format_size_scales_to_k_when_aligned() -> None:
     assert _format_size(1835008) == "1792K"
     assert _format_size(4096) == "4K"
@@ -990,6 +1694,7 @@ _FAKE_MANIFEST = ZephyrManifest(
     min_version=cv.Version(4, 5, 0),
 )
 
+
 _BOARD_QUERIES = (
     "get_board_yaml_supported",
     "get_board_features",
@@ -1006,12 +1711,8 @@ def no_board_info(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     """Make every board query log_board_capabilities() makes report 'nothing found'."""
     for name in _BOARD_QUERIES:
         monkeypatch.setattr(dts_lookup, name, lambda board: None)
+    monkeypatch.setattr(dts_lookup, "format_uart_node_label_map", lambda board: "none")
     return monkeypatch
-
-
-# ---------------------------------------------------------------------------
-# log_board_capabilities -- combined report composition
-# ---------------------------------------------------------------------------
 
 
 def test_log_board_capabilities_stock_board_full_report(
@@ -1020,6 +1721,7 @@ def test_log_board_capabilities_stock_board_full_report(
     variant = ZephyrVariant(
         name="TEST",
         manifest=_FAKE_MANIFEST,
+        toolchain=TOOLCHAIN,
         swap_methods=frozenset({"scratch", "move"}),
     )
     monkeypatch.setattr(
@@ -1030,6 +1732,9 @@ def test_log_board_capabilities_stock_board_full_report(
     monkeypatch.setattr(dts_lookup, "get_spi_controller_labels", lambda board: None)
     monkeypatch.setattr(dts_lookup, "get_uart_controller_labels", lambda board: [])
     monkeypatch.setattr(dts_lookup, "get_can_controller_labels", lambda board: ["can1"])
+    monkeypatch.setattr(
+        dts_lookup, "format_uart_node_label_map", lambda board: "UART0=usart1"
+    )
     monkeypatch.setattr(
         dts_lookup,
         "get_board_partitions",
@@ -1047,6 +1752,7 @@ def test_log_board_capabilities_stock_board_full_report(
     assert "SPI buses present: (none)" in message
     assert "UART buses present: (none)" in message
     assert "CAN buses present: can1" in message
+    assert "hardware_uart label mapping: UART0=usart1" in message
     assert "MCUboot swap methods this variant's port supports: move, scratch" in message
     assert "Flash partitions defined by the board:" in message
     assert "mcuboot" in message and "0x001000" in message and "60K" in message
@@ -1057,7 +1763,7 @@ def test_log_board_capabilities_custom_board_shows_board_root(
     caplog: pytest.LogCaptureFixture,
     tmp_path: Path,
 ) -> None:
-    variant = ZephyrVariant(name="TEST", manifest=_FAKE_MANIFEST)
+    variant = ZephyrVariant(name="TEST", manifest=_FAKE_MANIFEST, toolchain=TOOLCHAIN)
 
     with caplog.at_level("INFO"):
         log_board_capabilities("my_board", "esp32_c6", variant, "4.4.1", tmp_path)
@@ -1073,9 +1779,8 @@ def test_log_board_capabilities_empty_swap_methods_omits_partitions(
     section must be omitted entirely -- even though the board's DTS still defines a
     mcuboot/image-* partition layout as boilerplate, showing it would misleadingly
     imply a real bootloader/OTA partition scheme on this variant."""
-    variant = ZephyrVariant(
-        name="TEST", manifest=_FAKE_MANIFEST
-    )  # swap_methods defaults to empty
+    # swap_methods defaults to empty
+    variant = ZephyrVariant(name="TEST", manifest=_FAKE_MANIFEST, toolchain=TOOLCHAIN)
     partitions_called = False
 
     def _unexpected_partitions_call(board: str) -> list[tuple[str, int, int]]:
@@ -1098,7 +1803,7 @@ def test_log_board_capabilities_empty_swap_methods_omits_partitions(
 
 @pytest.mark.usefixtures("no_board_info")
 def test_log_board_capabilities_lists_shields(caplog: pytest.LogCaptureFixture) -> None:
-    variant = ZephyrVariant(name="TEST", manifest=_FAKE_MANIFEST)
+    variant = ZephyrVariant(name="TEST", manifest=_FAKE_MANIFEST, toolchain=TOOLCHAIN)
 
     with caplog.at_level("INFO"):
         log_board_capabilities(
@@ -1108,684 +1813,6 @@ def test_log_board_capabilities_lists_shields(caplog: pytest.LogCaptureFixture) 
     message = caplog.text
     assert "Shields: nrf7002ek" in message
     assert "hardware, as defined by the board itself and its shield(s)" in message
-
-
-# ---------------------------------------------------------------------------
-# _find_shield_dir / _shield_overlay_files / _snippet_overlay_files -- pure
-# filesystem lookups, no cpp/edtlib dependency
-# ---------------------------------------------------------------------------
-
-
-def test_find_shield_dir_locates_first_matching_root(tmp_path: Path) -> None:
-    root_a = tmp_path / "root_a"
-    root_b = tmp_path / "root_b"
-    (root_b / "boards" / "shields" / "nrf7002ek").mkdir(parents=True)
-
-    result = _find_shield_dir([root_a, root_b], "nrf7002ek")
-    assert result == root_b / "boards" / "shields" / "nrf7002ek"
-
-
-def test_find_shield_dir_returns_none_when_absent(tmp_path: Path) -> None:
-    assert _find_shield_dir([tmp_path], "no_such_shield") is None
-
-
-def test_shield_overlay_files_includes_base_and_board_specific(
-    tmp_path: Path,
-) -> None:
-    shield_dir = tmp_path / "boards" / "shields" / "nrf7002ek"
-    (shield_dir / "boards").mkdir(parents=True)
-    (shield_dir / "nrf7002ek.overlay").write_text("/* base */")
-    (shield_dir / "boards" / "nrf52840dk.overlay").write_text("/* board */")
-
-    result = _shield_overlay_files(shield_dir, "nrf52840dk")
-    assert result == [
-        shield_dir / "nrf7002ek.overlay",
-        shield_dir / "boards" / "nrf52840dk.overlay",
-    ]
-
-
-def test_shield_overlay_files_board_specific_keeps_full_qualified_segments(
-    tmp_path: Path,
-) -> None:
-    """Regression test: real upstream shields name a board-specific overlay with
-    every board-string segment joined by '_' (e.g. nrf7002ek's actual
-    boards/nrf5340dk_nrf5340_cpuapp.overlay for board "nrf5340dk/nrf5340/cpuapp"),
-    not just the bare board dirname -- must not be truncated to "nrf5340dk.overlay"."""
-    shield_dir = tmp_path / "boards" / "shields" / "nrf7002ek"
-    (shield_dir / "boards").mkdir(parents=True)
-    (shield_dir / "boards" / "nrf5340dk_nrf5340_cpuapp.overlay").write_text(
-        "/* board */"
-    )
-
-    result = _shield_overlay_files(shield_dir, "nrf5340dk/nrf5340/cpuapp")
-    assert result == [shield_dir / "boards" / "nrf5340dk_nrf5340_cpuapp.overlay"]
-
-
-def test_shield_overlay_files_board_specific_optional(tmp_path: Path) -> None:
-    shield_dir = tmp_path / "boards" / "shields" / "nrf7002ek"
-    shield_dir.mkdir(parents=True)
-    (shield_dir / "nrf7002ek.overlay").write_text("/* base */")
-
-    result = _shield_overlay_files(shield_dir, "some_other_board")
-    assert result == [shield_dir / "nrf7002ek.overlay"]
-
-
-def test_find_snippet_dir_locates_first_matching_root(tmp_path: Path) -> None:
-    root_a = tmp_path / "root_a"
-    root_b = tmp_path / "root_b"
-    (root_b / "snippets" / "slot1-partition").mkdir(parents=True)
-
-    result = _find_snippet_dir([root_a, root_b], "slot1-partition")
-    assert result == root_b / "snippets" / "slot1-partition"
-
-
-def test_find_snippet_dir_returns_none_when_absent(tmp_path: Path) -> None:
-    assert _find_snippet_dir([tmp_path], "no_such_snippet") is None
-
-
-def test_snippet_overlay_files_top_level_append_applies_to_any_board(
-    tmp_path: Path,
-) -> None:
-    """slot1-partition-shaped case: a flat append: with no boards: section applies
-    unconditionally."""
-    snippet_dir = tmp_path / "snippets" / "slot1-partition"
-    snippet_dir.mkdir(parents=True)
-    (snippet_dir / "slot1-partition.overlay").write_text("/* snippet */")
-    (snippet_dir / "snippet.yml").write_text(
-        "name: slot1-partition\n"
-        "append:\n"
-        "  EXTRA_DTC_OVERLAY_FILE: slot1-partition.overlay\n"
-    )
-
-    result = _snippet_overlay_files(snippet_dir, "any_board/soc")
-    assert result == [snippet_dir / "slot1-partition.overlay"]
-
-
-def test_snippet_overlay_files_board_regex_match_espressif_flash_shape(
-    tmp_path: Path,
-) -> None:
-    """espressif-flash-4M-shaped case (cited in zephyr:'s snippets: schema comment):
-    no top-level append:, only per-SoC overlays selected by a boards: <regex>:
-    match against the full board string."""
-    snippet_dir = tmp_path / "snippets" / "espressif-flash-4M"
-    soc_dir = snippet_dir / "soc"
-    soc_dir.mkdir(parents=True)
-    (soc_dir / "flash_0x0_default_4M.overlay").write_text("/* c3 */")
-    (soc_dir / "flash_0x1000_amp_4M.overlay").write_text("/* esp32 */")
-    (snippet_dir / "snippet.yml").write_text(
-        "name: espressif-flash-4M\n"
-        "boards:\n"
-        "  /.*/esp32/.*/:\n"
-        "    append:\n"
-        "      EXTRA_DTC_OVERLAY_FILE: soc/flash_0x1000_amp_4M.overlay\n"
-        "  /.*/esp32c3/.*/:\n"
-        "    append:\n"
-        "      EXTRA_DTC_OVERLAY_FILE: soc/flash_0x0_default_4M.overlay\n"
-    )
-
-    result_c3 = _snippet_overlay_files(snippet_dir, "esp32c3_devkitm/esp32c3/procpu")
-    assert result_c3 == [soc_dir / "flash_0x0_default_4M.overlay"]
-
-    result_none = _snippet_overlay_files(snippet_dir, "rpi_pico/rp2040")
-    assert result_none == []
-
-
-def test_snippet_overlay_files_combines_top_level_and_board_specific(
-    tmp_path: Path,
-) -> None:
-    """nordic-flpr-shaped case: a matching board gets both the generic top-level
-    overlay AND its own board-specific one, stacked -- CMake's zephyr_get()
-    accumulates rather than replaces."""
-    snippet_dir = tmp_path / "snippets" / "nordic-flpr"
-    soc_dir = snippet_dir / "soc"
-    soc_dir.mkdir(parents=True)
-    (snippet_dir / "nordic-flpr.overlay").write_text("/* generic */")
-    (soc_dir / "nrf54l15_cpuapp.overlay").write_text("/* l15 */")
-    (snippet_dir / "snippet.yml").write_text(
-        "name: nordic-flpr\n"
-        "append:\n"
-        "  EXTRA_DTC_OVERLAY_FILE: nordic-flpr.overlay\n"
-        "boards:\n"
-        "  /.*/nrf54l15/cpuapp/:\n"
-        "    append:\n"
-        "      EXTRA_DTC_OVERLAY_FILE: soc/nrf54l15_cpuapp.overlay\n"
-    )
-
-    result = _snippet_overlay_files(snippet_dir, "nrf54l15dk/nrf54l15/cpuapp")
-    assert result == [
-        snippet_dir / "nordic-flpr.overlay",
-        soc_dir / "nrf54l15_cpuapp.overlay",
-    ]
-
-
-def test_snippet_overlay_files_returns_empty_when_snippet_yml_absent(
-    tmp_path: Path,
-) -> None:
-    missing_dir = tmp_path / "snippets" / "no_such_snippet"
-    assert _snippet_overlay_files(missing_dir, "any_board") == []
-
-
-def test_snippet_overlay_files_handles_list_valued_overlay_file(
-    tmp_path: Path,
-) -> None:
-    """Regression test: EXTRA_DTC_OVERLAY_FILE is a list-typed CMake variable, so a
-    snippet.yml declaring it as a YAML list (not just a single string) must not
-    crash -- both entries should be picked up."""
-    snippet_dir = tmp_path / "snippets" / "multi-overlay"
-    snippet_dir.mkdir(parents=True)
-    (snippet_dir / "a.overlay").write_text("/* a */")
-    (snippet_dir / "b.overlay").write_text("/* b */")
-    (snippet_dir / "snippet.yml").write_text(
-        "name: multi-overlay\n"
-        "append:\n"
-        "  EXTRA_DTC_OVERLAY_FILE:\n"
-        "    - a.overlay\n"
-        "    - b.overlay\n"
-    )
-
-    result = _snippet_overlay_files(snippet_dir, "any_board")
-    assert result == [snippet_dir / "a.overlay", snippet_dir / "b.overlay"]
-
-
-# ---------------------------------------------------------------------------
-# _get_edt -- cache key must vary with shields/snippets, and shield/snippet
-# overlays must be merged in alongside the base board dts
-# ---------------------------------------------------------------------------
-
-
-def _fake_preprocess_dts_file(
-    src_file: Path, zephyr_base: Path, extra_include_dirs: list[Path]
-) -> str:
-    """Stand-in for cpp -- resolves `#include "<path>"` by reading the file,
-    no macro expansion (tests only care which files got merged)."""
-    lines = src_file.read_text(encoding="utf-8").splitlines()
-    parts = []
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith('#include "') and stripped.endswith('"'):
-            parts.append(Path(stripped[10:-1]).read_text(encoding="utf-8"))
-        else:
-            parts.append(line)
-    return "\n".join(parts)
-
-
-def _fake_edtlib(ctor: Callable[..., object]) -> Callable[[Path], type]:
-    return lambda base: type("_FakeEdtlib", (), {"EDT": staticmethod(ctor)})
-
-
-@pytest.fixture
-def edt_texts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Patch cpp and edtlib so _get_edt() records the merged devicetree text it would
-    have parsed, one entry per call, and returns a fresh object each time."""
-    seen: list[str] = []
-
-    def _fake_edt_ctor(path: str, bindings_dirs: object, **kwargs: object) -> object:
-        seen.append(Path(path).read_text(encoding="utf-8"))
-        return object()
-
-    monkeypatch.setattr(dts_lookup, "_preprocess_dts_file", _fake_preprocess_dts_file)
-    monkeypatch.setattr(dts_lookup, "_load_edtlib", _fake_edtlib(_fake_edt_ctor))
-    return seen
-
-
-@pytest.mark.usefixtures("edt_texts")
-def test_get_edt_cache_key_varies_with_shields(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Same board, different shields: selection must not share a cached EDT --
-    otherwise a config change (adding/removing a shield) would silently keep
-    validating against the wrong (stale) merged devicetree."""
-    (tmp_path / "boards" / "espressif" / "my_board").mkdir(parents=True)
-    (tmp_path / "boards" / "espressif" / "my_board" / "my_board.dts").write_text(
-        "/ { };"
-    )
-
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    zd = empty_zephyr_data(shields=[])
-    CORE.data[KEY_ZEPHYR] = zd
-    edt_no_shield = _get_edt("my_board")
-
-    zd["shields"] = ["nrf7002ek"]
-    edt_with_shield = _get_edt("my_board")
-
-    assert edt_no_shield is not edt_with_shield
-    cache = zd[KEY_BOARD_EDT_CACHE]
-    assert ("my_board", (), ()) in cache
-    assert ("my_board", ("nrf7002ek",), ()) in cache
-
-
-def test_get_edt_merges_shield_overlay_text(
-    edt_texts: list[str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    (tmp_path / "boards" / "espressif" / "my_board").mkdir(parents=True)
-    (tmp_path / "boards" / "espressif" / "my_board" / "my_board.dts").write_text(
-        "/* base */"
-    )
-    shield_dir = tmp_path / "boards" / "shields" / "nrf7002ek"
-    shield_dir.mkdir(parents=True)
-    (shield_dir / "nrf7002ek.overlay").write_text('&spi0 { status = "okay"; };')
-
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data(shields=["nrf7002ek"])
-    _get_edt("my_board")
-
-    assert len(edt_texts) == 1
-    assert "/* base */" in edt_texts[0]
-    assert '&spi0 { status = "okay"; };' in edt_texts[0]
-
-
-# ---------------------------------------------------------------------------
-# _find_revision_overlay / get_board_edt revision merge / validate_board_revision
-# ---------------------------------------------------------------------------
-
-
-def _revisioned_board_dir(tmp_path: Path) -> Path:
-    """boards/actinius/icarus-shaped fixture: a board.yml declaring revisions
-    1.4.0/2.0.0 (major.minor.patch, closest-lower matching), a base .dts, and one
-    overlay per declared revision -- mirrors the real upstream layout exactly."""
-    board_dir = tmp_path / "boards" / "actinius" / "icarus"
-    board_dir.mkdir(parents=True)
-    (board_dir / "board.yml").write_text(
-        "board:\n"
-        "  name: actinius_icarus\n"
-        "  vendor: actinius\n"
-        "  revision:\n"
-        "    format: major.minor.patch\n"
-        "    default: '2.0.0'\n"
-        "    revisions:\n"
-        "      - name: '1.4.0'\n"
-        "      - name: '2.0.0'\n"
-    )
-    (board_dir / "actinius_icarus_nrf9160_ns.dts").write_text("/* base */")
-    (board_dir / "actinius_icarus_nrf9160_ns_1_4_0.overlay").write_text(
-        "/* rev 1.4.0 */"
-    )
-    (board_dir / "actinius_icarus_nrf9160_ns_2_0_0.overlay").write_text(
-        "/* rev 2.0.0 */"
-    )
-    return board_dir
-
-
-def test_find_revision_overlay_exact_match(tmp_path: Path) -> None:
-    board_dir = _revisioned_board_dir(tmp_path)
-    result = _find_revision_overlay(board_dir, "actinius_icarus/nrf9160/ns", "2.0.0")
-    assert result == board_dir / "actinius_icarus_nrf9160_ns_2_0_0.overlay"
-
-
-def test_find_revision_overlay_returns_none_when_absent(tmp_path: Path) -> None:
-    board_dir = _revisioned_board_dir(tmp_path)
-    result = _find_revision_overlay(board_dir, "actinius_icarus/nrf9160/ns", "9.9.9")
-    assert result is None
-
-
-def test_find_revision_overlay_no_qualifiers(tmp_path: Path) -> None:
-    """A board with no "/" qualifiers still finds its revision overlay -- the
-    revision is the only trailing segment in that case."""
-    board_dir = tmp_path / "boards" / "acme" / "my_board"
-    board_dir.mkdir(parents=True)
-    (board_dir / "my_board_1_0_0.overlay").write_text("/* rev */")
-    result = _find_revision_overlay(board_dir, "my_board", "1.0.0")
-    assert result == board_dir / "my_board_1_0_0.overlay"
-
-
-def test_get_edt_merges_revision_overlay_text(
-    edt_texts: list[str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _revisioned_board_dir(tmp_path)
-
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    # Requesting 1.9.0 must resolve to the closest lower declared revision, 1.4.0,
-    # and merge in *that* revision's overlay -- not 2.0.0's.
-    _get_edt("actinius_icarus@1.9.0/nrf9160/ns")
-
-    assert len(edt_texts) == 1
-    assert "/* base */" in edt_texts[0]
-    assert "/* rev 1.4.0 */" in edt_texts[0]
-    assert "/* rev 2.0.0 */" not in edt_texts[0]
-
-
-def test_get_edt_merges_default_revision_overlay_without_suffix(
-    edt_texts: list[str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _revisioned_board_dir(tmp_path)
-
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    _get_edt("actinius_icarus/nrf9160/ns")
-
-    assert len(edt_texts) == 1
-    assert "/* rev 2.0.0 */" in edt_texts[0]
-    assert "/* rev 1.4.0 */" not in edt_texts[0]
-
-
-def test_get_edt_fails_on_an_unknown_revision(
-    edt_texts: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _revisioned_board_dir(tmp_path)
-
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    with pytest.raises(
-        EsphomeError, match=r"revision '0.1.0' is not one it declares \(1.4.0, 2.0.0\)"
-    ):
-        _get_edt("actinius_icarus@0.1.0/nrf9160/ns")
-    assert edt_texts == []
-
-
-def test_get_edt_ignores_revision_when_board_has_none(
-    edt_texts: list[str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    (tmp_path / "boards" / "espressif" / "my_board").mkdir(parents=True)
-    (tmp_path / "boards" / "espressif" / "my_board" / "my_board.dts").write_text(
-        "/* base */"
-    )
-
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    # "@1.0.0" on a board that declares no revisions at all -- silently ignored,
-    # same as Zephyr's own build would do for a stray, meaningless revision.
-    _get_edt("my_board@1.0.0")
-
-    assert edt_texts == ["/* base */"]
-
-
-def test_validate_board_revision_returns_none_without_revision_suffix(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _revisioned_board_dir(tmp_path)
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert validate_board_revision("actinius_icarus/nrf9160/ns") is None
-
-
-def test_validate_board_revision_true_for_resolvable_revision(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _revisioned_board_dir(tmp_path)
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert validate_board_revision("actinius_icarus@1.9.0/nrf9160/ns") is True
-
-
-def test_validate_board_revision_false_for_unresolvable_revision(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _revisioned_board_dir(tmp_path)
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert validate_board_revision("actinius_icarus@0.1.0/nrf9160/ns") is False
-
-
-def test_validate_board_revision_returns_none_for_board_without_revisions(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    (tmp_path / "boards" / "espressif" / "my_board").mkdir(parents=True)
-    (tmp_path / "boards" / "espressif" / "my_board" / "my_board.dts").write_text(
-        "/* base */"
-    )
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert validate_board_revision("my_board@1.0.0") is None
-
-
-def test_validate_board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _revisioned_board_dir(tmp_path)
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert validate_board("actinius_icarus/nrf9160/ns") is True
-    assert validate_board("no_such_board") is False
-
-
-def test_get_edt_without_the_revision_overlay_file(
-    edt_texts: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A declared revision without its overlay file builds from the base alone."""
-    board_dir = _revisioned_board_dir(tmp_path)
-    (board_dir / "actinius_icarus_nrf9160_ns_2_0_0.overlay").unlink()
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    _get_edt("actinius_icarus/nrf9160/ns")
-
-    assert edt_texts == ["/* base */"]
-
-
-def test_get_edt_fails_without_a_dts_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    (tmp_path / "boards" / "acme" / "my_board").mkdir(parents=True)
-    monkeypatch.setattr(dts_lookup, "_load_edtlib", _fake_edtlib(lambda *a, **k: 1))
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    with pytest.raises(EsphomeError, match="no .dts file named for it in"):
-        _get_edt("my_board")
-
-
-# ---------------------------------------------------------------------------
-# _find_cpp -- first candidate that passes the real command
-# ---------------------------------------------------------------------------
-
-
-def test_find_cpp_skips_broken_candidate_picks_working_one(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        dts_lookup.shutil,
-        "which",
-        {"cpp": "/usr/bin/cpp", "gcc": "/usr/bin/gcc"}.get,
-    )
-    monkeypatch.setattr(
-        dts_lookup.subprocess,
-        "run",
-        lambda cmd, **kwargs: SimpleNamespace(returncode=1 if "cpp" in cmd[0] else 0),
-    )
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    assert _find_cpp() == "/usr/bin/gcc"
-
-
-def test_find_cpp_returns_none_when_every_candidate_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(dts_lookup.shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(
-        dts_lookup.subprocess,
-        "run",
-        lambda cmd, **kwargs: SimpleNamespace(returncode=1),
-    )
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    assert _find_cpp() is None
-
-
-def test_find_cpp_caches_first_working_candidate(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[str] = []
-
-    def _fake_run(cmd: list[str], **kwargs: Any) -> SimpleNamespace:
-        calls.append(cmd[0])
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(dts_lookup.shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(dts_lookup.subprocess, "run", _fake_run)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    assert _find_cpp() == "/usr/bin/cpp"
-    assert _find_cpp() == "/usr/bin/cpp"
-    assert calls == ["/usr/bin/cpp"]
-
-
-def test_cpp_candidate_check_uses_real_command(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    seen: list[list[str]] = []
-
-    def _fake_run(cmd: list[str], **kwargs: Any) -> SimpleNamespace:
-        seen.append(cmd)
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(dts_lookup.subprocess, "run", _fake_run)
-
-    assert dts_lookup._cpp_candidate_works("/usr/bin/cpp")
-    assert seen[0][1:7] == [
-        "-x",
-        "assembler-with-cpp",
-        "-nostdinc",
-        "-undef",
-        "-D__DTS__",
-        "-E",
-    ]
-    # Linemarkers kept, so devicetree errors name the real file
-    assert "-P" not in seen[0]
-    assert seen[0][-1].endswith(".dts")
-
-
-def test_cpp_candidate_check_missing_binary() -> None:
-    assert not dts_lookup._cpp_candidate_works("/nonexistent/cpp")
-
-
-def _timed_out_run(cmd: list[str], **kwargs: Any) -> NoReturn:
-    raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-
-
-def test_cpp_candidate_check_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(dts_lookup.subprocess, "run", _timed_out_run)
-    assert not dts_lookup._cpp_candidate_works("/usr/bin/cpp")
-
-
-def test_preprocess_dts_file_timeout(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(dts_lookup, "_find_cpp", lambda: "/usr/bin/cpp")
-    monkeypatch.setattr(dts_lookup, "_get_dts_include_paths", lambda base: [])
-    monkeypatch.setattr(dts_lookup.subprocess, "run", _timed_out_run)
-    with pytest.raises(dts_lookup._DtsReadError, match="cpp timed out"):
-        dts_lookup._preprocess_dts_file(tmp_path / "board.dts", tmp_path, [])
-
-
-# ---------------------------------------------------------------------------
-# _get_edt -- one warning naming why the devicetree couldn't be read
-# ---------------------------------------------------------------------------
-
-
-def _board_tree(tmp_path: Path) -> None:
-    board = tmp_path / "boards" / "espressif" / "my_board"
-    board.mkdir(parents=True)
-    (board / "my_board.dts").write_text("/ { };")
-
-
-def test_get_edt_is_cached_per_board(
-    edt_texts: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _board_tree(tmp_path)
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    first = _get_edt("my_board")
-
-    assert _get_edt("my_board") is first
-    assert len(edt_texts) == 1
-
-
-def test_get_edt_fails_without_the_devicetree_library(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    with pytest.raises(
-        EsphomeError, match="the workspace has no devicetree library in"
-    ):
-        _get_edt("my_board")
-
-
-def test_get_edt_fails_when_cpp_missing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _board_tree(tmp_path)
-    monkeypatch.setattr(dts_lookup, "_find_cpp", lambda: None)
-    monkeypatch.setattr(dts_lookup, "_load_edtlib", _fake_edtlib(lambda *a, **k: 1))
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    with pytest.raises(
-        EsphomeError, match="Can't read board 'my_board''s devicetree: No working C"
-    ):
-        _get_edt("my_board")
-
-
-def test_get_edt_fails_when_board_not_found(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    (tmp_path / "boards").mkdir()
-    monkeypatch.setattr(dts_lookup, "_load_edtlib", _fake_edtlib(lambda *a, **k: 1))
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    with pytest.raises(EsphomeError, match=r"board\ directory\ not\ found"):
-        _get_edt("missing_board")
-
-
-def test_get_edt_fails_when_devicetree_parse_fails(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _board_tree(tmp_path)
-    (tmp_path / "dts" / "bindings").mkdir(parents=True)
-
-    def _reject(path: str, bindings_dirs: list[str], **kwargs: Any) -> NoReturn:
-        assert bindings_dirs == [str(tmp_path / "dts" / "bindings")]
-        raise ValueError("unknown binding for compatible 'acme,bus'")
-
-    monkeypatch.setattr(dts_lookup, "_preprocess_dts_file", _fake_preprocess_dts_file)
-    monkeypatch.setattr(dts_lookup, "_load_edtlib", _fake_edtlib(_reject))
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    with pytest.raises(
-        EsphomeError, match=r"devicetree\ parse\ failed:\ unknown\ binding"
-    ):
-        _get_edt("my_board")
-
-
-def test_get_edt_leaves_no_temp_files(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Both the cpp wrapper and its output are removed, on success and on failure."""
-    _board_tree(tmp_path)
-    temp_dir = tmp_path / "tmp"
-    temp_dir.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
-    monkeypatch.setattr(dts_lookup, "_load_edtlib", _fake_edtlib(lambda *a, **k: 1))
-
-    monkeypatch.setattr(dts_lookup, "_preprocess_dts_file", _fake_preprocess_dts_file)
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert _get_edt("my_board") == 1
-    assert not list(temp_dir.iterdir())
-
-    monkeypatch.undo()
-    monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
-    monkeypatch.setattr(dts_lookup, "_load_edtlib", _fake_edtlib(lambda *a, **k: 1))
-    monkeypatch.setattr(dts_lookup, "_find_cpp", lambda: None)
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    with pytest.raises(EsphomeError):
-        _get_edt("my_board")
-    assert not list(temp_dir.iterdir())
 
 
 _UICR = _FakeNode(labels=["uicr"], compats=["nordic,nrf-uicr"])
@@ -1817,310 +1844,6 @@ def test_get_nfct_pins_node_label(
     assert dts_lookup.get_nfct_pins_node_label("some_board") == expected
 
 
-def test_dts_include_paths_cover_zephyr_and_the_hal_modules(tmp_path: Path) -> None:
-    """Board files #include the SoC files in the vendor's HAL module."""
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    base = tmp_path / "zephyr"
-    for sub in ("dts/riscv", "dts/arm", "dts/bindings", "dts/common", "dts/vendor"):
-        (base / sub).mkdir(parents=True)
-    (base / "dts" / "README").write_text("")
-    (tmp_path / "modules" / "hal" / "stm32" / "dts").mkdir(parents=True)
-    (tmp_path / "modules" / "hal" / "cmsis").mkdir(parents=True)
-
-    paths = _get_dts_include_paths(base)
-
-    # Zephyr's order, the arch folders sorted
-    assert paths == [
-        str(base / "include"),
-        str(base / "include" / "zephyr"),
-        str(base / "dts" / "common"),
-        str(base / "dts" / "vendor"),
-        str(base / "dts" / "arm"),
-        str(base / "dts" / "riscv"),
-        str(base / "dts"),
-        str(tmp_path / "modules" / "hal" / "stm32" / "dts"),
-    ]
-    # Built once per build
-    assert _get_dts_include_paths(tmp_path / "other") is paths
-
-
-def test_dts_include_paths_of_a_bare_tree(tmp_path: Path) -> None:
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert _get_dts_include_paths(tmp_path) == [
-        str(tmp_path / "include"),
-        str(tmp_path / "include" / "zephyr"),
-        str(tmp_path / "dts"),
-    ]
-
-
-def test_iter_nodes_flattens_scc_order() -> None:
-    edt = SimpleNamespace(scc_order=["a", ["b", "c"], "d"])
-    assert list(_iter_nodes(edt)) == ["a", "b", "c", "d"]
-
-
-def test_preprocess_dts_file_runs_cpp_with_the_include_folders(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    seen: list[list[str]] = []
-
-    def _fake_run(cmd: list[str], **kwargs: Any) -> SimpleNamespace:
-        seen.append(cmd)
-        return SimpleNamespace(stdout="/ { };")
-
-    monkeypatch.setattr(dts_lookup, "_find_cpp", lambda: "/usr/bin/cpp")
-    monkeypatch.setattr(dts_lookup, "_get_dts_include_paths", lambda base: ["/inc"])
-    monkeypatch.setattr(dts_lookup.subprocess, "run", _fake_run)
-
-    src = tmp_path / "board.dts"
-    assert dts_lookup._preprocess_dts_file(src, tmp_path, ["/board"]) == "/ { };"
-    assert seen == [
-        [
-            "/usr/bin/cpp",
-            "-x",
-            "assembler-with-cpp",
-            "-nostdinc",
-            "-undef",
-            "-D__DTS__",
-            "-E",
-            "-I",
-            "/inc",
-            "-I",
-            "/board",
-            str(src),
-        ]
-    ]
-
-
-@pytest.mark.skipif(shutil.which("cpp") is None, reason="needs a C preprocessor")
-def test_dts_include_resolves_as_zephyr_does(tmp_path: Path) -> None:
-    """The vendor/ copy of a file both folders hold wins, and dt-bindings/ resolves
-    through include/zephyr, as in Zephyr's build."""
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    base = tmp_path / "zephyr"
-    for folder in ("vendor", "arm"):
-        (base / "dts" / folder / "nordic").mkdir(parents=True)
-        (base / "dts" / folder / "nordic" / "soc_ns.dtsi").write_text(folder)
-    bindings = base / "include" / "zephyr" / "dt-bindings"
-    bindings.mkdir(parents=True)
-    (bindings / "pins.h").write_text("#define PIN 7\n")
-    src = tmp_path / "board.dts"
-    src.write_text(
-        "#include <nordic/soc_ns.dtsi>\n#include <dt-bindings/pins.h>\nPIN\n"
-    )
-
-    out = dts_lookup._preprocess_dts_file(src, base, [])
-
-    # Without the linemarkers, which name the files read
-    assert [ln for ln in out.splitlines() if ln and not ln.startswith("#")] == [
-        "vendor",
-        "7",
-    ]
-
-
-_DEPRECATED_CMAKE: str = """\
-# comment
-set(rpi_pico2/rp2350a/m33_DEPRECATED
-    rpi_pico2/rp2350a/m33_0
-)
-set(old_board_DEPRECATED new_board@2.0.0)
-"""
-
-
-@pytest.mark.parametrize(
-    ("board", "expected"),
-    [
-        ("rpi_pico2/rp2350a/m33", "rpi_pico2/rp2350a/m33_0"),
-        # The revision is not part of the key, and is kept
-        ("rpi_pico2@1.0/rp2350a/m33", "rpi_pico2@1.0/rp2350a/m33_0"),
-        # A new name that is a revision of another board
-        ("old_board", "new_board@2.0.0"),
-        ("rpi_pico2/rp2350a/m33_0", "rpi_pico2/rp2350a/m33_0"),
-    ],
-)
-def test_undeprecate_board(tmp_path: Path, board: str, expected: str) -> None:
-    (tmp_path / "boards").mkdir()
-    (tmp_path / "boards" / "deprecated.cmake").write_text(_DEPRECATED_CMAKE)
-    assert dts_lookup._undeprecate_board(tmp_path, board) == expected
-
-
-def test_undeprecate_board_reads_the_ncs_file_too(tmp_path: Path) -> None:
-    """NCS adds its own renames; Zephyr's file wins on a clash."""
-    zephyr_base = tmp_path / "zephyr"
-    (zephyr_base / "boards").mkdir(parents=True)
-    (zephyr_base / "boards" / "deprecated.cmake").write_text(
-        "set(shared_DEPRECATED from_zephyr)\n"
-    )
-    (tmp_path / "nrf" / "boards").mkdir(parents=True)
-    (tmp_path / "nrf" / "boards" / "deprecated.cmake").write_text(
-        "set(thingy91_nrf9160ns_DEPRECATED thingy91_nrf9160_ns)\n"
-        "set(shared_DEPRECATED from_ncs)\n"
-    )
-    assert dts_lookup._undeprecate_board(zephyr_base, "thingy91_nrf9160ns") == (
-        "thingy91_nrf9160_ns"
-    )
-    assert dts_lookup._undeprecate_board(zephyr_base, "shared") == "from_zephyr"
-
-
-def test_undeprecate_board_without_the_file(tmp_path: Path) -> None:
-    assert dts_lookup._undeprecate_board(tmp_path, "rpi_pico2/rp2350a/m33") == (
-        "rpi_pico2/rp2350a/m33"
-    )
-
-
-def test_get_edt_reads_a_deprecated_board_under_its_new_name(
-    edt_texts: list[str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Zephyr 4.5 renamed the RP2350 core m33 to m33_0; west build still takes m33."""
-    board_dir = tmp_path / "boards" / "raspberrypi" / "rpi_pico2"
-    board_dir.mkdir(parents=True)
-    (tmp_path / "boards" / "deprecated.cmake").write_text(_DEPRECATED_CMAKE)
-    (board_dir / "rpi_pico2_rp2350a_m33_0.dts").write_text("/* m33_0 */")
-    (board_dir / "rpi_pico2_rp2350a_hazard3_0.dts").write_text("/* hazard3_0 */")
-
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert _get_edt("rpi_pico2/rp2350a/m33") is not None
-    assert edt_texts == ["/* m33_0 */"]
-
-
-def test_resolve_uart_node_label_without_a_console(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A readable devicetree without zephyr,console is named as a cause too."""
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    monkeypatch.setattr(dts_lookup, "get_console_uart_label", lambda board: None)
-    with pytest.raises(EsphomeError, match="has no zephyr,console UART"):
-        dts_lookup.resolve_uart_node_label("some_board", "UART1", {})
-
-
-def test_find_board_dir_without_a_boards_folder(tmp_path: Path) -> None:
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    assert _find_board_dir(tmp_path, "esp32h2_devkitm") is None
-
-
-def test_find_board_dir_falls_back_to_board_yml_names(tmp_path: Path) -> None:
-    """Folders named without the vendor prefix are found through board.yml, in
-    either of its two schemas; an unreadable file is skipped."""
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    boards = tmp_path / "boards" / "arduino"
-    (boards / "broken").mkdir(parents=True)
-    (boards / "broken" / "board.yml").write_text("board: [")
-    (boards / "listed").mkdir()
-    (boards / "listed" / "board.yml").write_text("- not a mapping\n")
-    (boards / "uno_r4").mkdir()
-    (boards / "uno_r4" / "board.yml").write_text("boards:\n  - name: arduino_uno_r4\n")
-    (boards / "giga_r1").mkdir()
-    (boards / "giga_r1" / "board.yml").write_text("board:\n  name: arduino_giga_r1\n")
-    (tmp_path / "boards" / "README.txt").write_text("not a vendor folder")
-
-    assert _find_board_dir(tmp_path, "arduino_uno_r4") == boards / "uno_r4"
-    assert _find_board_dir(tmp_path, "arduino_giga_r1/stm32h747xx/m7") == (
-        boards / "giga_r1"
-    )
-
-
-@pytest.mark.parametrize("board", ["esp32h2_devkitm", "no_such_board"])
-def test_find_board_dir_scans_once_per_board(
-    fake_zephyr_base: Path, board: str
-) -> None:
-    """A found folder and a miss are both remembered; the second call reads no disk."""
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    first = _find_board_dir(fake_zephyr_base, board)
-    shutil.rmtree(fake_zephyr_base / "boards")
-    assert _find_board_dir(fake_zephyr_base, board) == first
-
-
-def test_get_edt_fails_when_the_board_has_no_dts_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    (tmp_path / "boards" / "acme" / "my_board").mkdir(parents=True)
-    monkeypatch.setattr(dts_lookup, "_load_edtlib", _fake_edtlib(lambda *a, **k: 1))
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    with pytest.raises(EsphomeError, match=r"no\ \.dts\ file\ named\ for\ it\ in"):
-        _get_edt("my_board")
-
-
-@pytest.mark.parametrize(
-    ("stderr", "message"),
-    [
-        ("first\nboard.dts:3: error", "cpp failed: board.dts:3: error"),
-        ("", "no output"),
-    ],
-)
-def test_preprocess_dts_file_reports_the_cpp_error(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stderr: str, message: str
-) -> None:
-    def _fail(cmd: list[str], **kwargs: Any) -> NoReturn:
-        raise subprocess.CalledProcessError(1, cmd, stderr=stderr)
-
-    monkeypatch.setattr(dts_lookup, "_find_cpp", lambda: "/usr/bin/cpp")
-    monkeypatch.setattr(dts_lookup, "_get_dts_include_paths", lambda base: [])
-    monkeypatch.setattr(dts_lookup.subprocess, "run", _fail)
-    with pytest.raises(dts_lookup._DtsReadError, match=message):
-        dts_lookup._preprocess_dts_file(tmp_path / "board.dts", tmp_path, [])
-
-
-def _uart(label: str, status: str = "okay") -> _FakeNode:
-    return _FakeNode([label], status, buses=["uart"])
-
-
-@pytest.fixture
-def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Give every board the devicetree passed in, with ``console`` as zephyr,console."""
-
-    def _set(nodes: list[_FakeNode], console: _FakeNode | None = None) -> None:
-        edt = _FakeEdt(nodes, console)
-        monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
-
-    return _set
-
-
-@pytest.mark.parametrize(
-    ("console", "expected"),
-    [(_uart("usart2"), "usart2"), (_FakeNode([]), None), (None, None)],
-)
-def test_console_uart_label(
-    board_edt: Callable[..., None], console: _FakeNode | None, expected: str | None
-) -> None:
-    board_edt([], console)
-    assert get_console_uart_label("nucleo_c5a3zg") == expected
-
-
-def test_resolve_uart_node_label_rejects_a_missing_uart(
-    board_edt: Callable[..., None],
-) -> None:
-    console = _uart("usart2")
-    board_edt([console, _uart("lpuart1"), _uart("usart1")], console)
-    with pytest.raises(
-        EsphomeError,
-        match=r"no 'UART3': .*\(usart2\), .* 2 other UART\(s\): lpuart1, usart1$",
-    ):
-        resolve_uart_node_label("nucleo_c5a3zg", "UART3", {})
-
-
-def test_resolve_uart_node_label_on_a_board_with_only_the_console(
-    board_edt: Callable[..., None],
-) -> None:
-    console = _uart("usart2")
-    board_edt([console], console)
-    with pytest.raises(EsphomeError, match=r"0 other UART\(s\): none"):
-        resolve_uart_node_label("nucleo_c5a3zg", "UART1", {})
-
-
-def test_get_edt_fails_when_the_workspace_is_missing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(dts_lookup, "get_zephyr_base", lambda: tmp_path / "missing")
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-
-    with pytest.raises(EsphomeError, match="is not installed"):
-        _get_edt("my_board")
-
-
 def test_uart_controller_labels_enabled_first(board_edt: Callable[..., None]) -> None:
     board_edt(
         [
@@ -2143,41 +1866,6 @@ def test_uart_controller_labels_enabled_first(board_edt: Callable[..., None]) ->
         "usart1",
         "usart3",
     ]
-
-
-@pytest.mark.parametrize(
-    ("hw_uart", "label"),
-    [("UART0", "usart2"), ("UART1", "lpuart1"), ("UART2", "usart1")],
-)
-def test_resolve_uart_node_label_counts_from_the_console(
-    board_edt: Callable[..., None], hw_uart: str, label: str
-) -> None:
-    """UART0 is the console whatever its name; the others follow, enabled first."""
-    console = _uart("usart2")
-    board_edt([_uart("usart1", "disabled"), console, _uart("lpuart1")], console)
-    assert resolve_uart_node_label("nucleo_c5a3zg", hw_uart, {}) == label
-
-
-def _rng(label: str, status: str = "okay") -> _FakeNode:
-    return _FakeNode([label], status=status, compats=["st,stm32-rng"])
-
-
-@pytest.mark.parametrize(
-    ("nodes", "expected"),
-    [
-        # The SoC file ships it disabled; the variant enables it
-        ([_FakeNode(["usart1"]), _rng("rng", "disabled")], "rng"),
-        ([_rng("rng")], "rng"),
-        # A matching node without a label can't be referenced
-        ([_FakeNode([], compats=["st,stm32-rng"]), _rng("rng2")], "rng2"),
-        ([_FakeNode(["usart1"])], None),
-    ],
-)
-def test_rng_node_label(
-    board_edt: Callable[..., None], nodes: list[_FakeNode], expected: str | None
-) -> None:
-    board_edt(nodes)
-    assert get_rng_node_label("nucleo_c5a3zg") == expected
 
 
 def test_rng_node_label_of_another_compatible(board_edt: Callable[..., None]) -> None:

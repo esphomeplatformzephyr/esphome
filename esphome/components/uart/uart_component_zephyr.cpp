@@ -1,192 +1,237 @@
 #ifdef USE_ZEPHYR
 #include "uart_component_zephyr.h"
-#include "esphome/core/log.h"
 
 #include <zephyr/drivers/uart.h>
-#include <zephyr/irq.h>
+
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+#include "esphome/core/wake.h"
 
 namespace esphome::uart {
 
-ESPHOME_LOG_TAG(TAG, "uart");
+ESPHOME_LOG_TAG(TAG, "uart.zephyr");
 
-void ZephyrUartComponent::uart_irq_handler_s(const struct device *dev, void *user_data) {
-  static_cast<ZephyrUartComponent *>(user_data)->uart_irq_handler_();
-}
-
-void ZephyrUartComponent::uart_irq_handler_() {
-  // Return value intentionally ignored: every driver's irq_update() returns 1 on success
-  // (0 is never documented or observed), and some in-flight Zephyr forks have changed the
-  // signature to return void entirely -- discarding it compiles under both.
-  uart_irq_update(this->uart_dev_);
-  while (uart_irq_rx_ready(this->uart_dev_)) {
-    uint8_t buf[64];
-    int len = uart_fifo_read(this->uart_dev_, buf, sizeof(buf));
-    if (len < 0) {
-      break;
-    }
-    uint32_t written = ring_buf_put(&this->rx_rb_, buf, static_cast<uint32_t>(len));
-    if (written < static_cast<uint32_t>(len)) {
-      atomic_add(&this->rx_overflow_count_, static_cast<atomic_val_t>(len - written));
-    }
-  }
-}
-
-void ZephyrUartComponent::setup() {
-  const struct device *dev = this->configured_dev_;
-  if (dev == nullptr || !device_is_ready(dev)) {
-    ESP_LOGE(TAG, "UART device '%s' not ready", this->port_label_);
-    this->mark_failed();
+void ZephyrUARTComponent::setup() {
+  if (this->device_ == nullptr || !device_is_ready(this->device_)) {
+    this->mark_failed(LOG_STR("UART device not ready"));
     return;
   }
-  struct uart_config cfg;
-  cfg.baudrate = this->baud_rate_;
-  cfg.parity = (this->parity_ == UART_CONFIG_PARITY_EVEN)  ? UART_CFG_PARITY_EVEN
-               : (this->parity_ == UART_CONFIG_PARITY_ODD) ? UART_CFG_PARITY_ODD
-                                                           : UART_CFG_PARITY_NONE;
-  cfg.stop_bits = (this->stop_bits_ == 2) ? UART_CFG_STOP_BITS_2 : UART_CFG_STOP_BITS_1;
-  switch (this->data_bits_) {
-    case 5:
-      cfg.data_bits = UART_CFG_DATA_BITS_5;
+  if (!this->configure_()) {
+    this->mark_failed(LOG_STR("UART configuration not supported"));
+    return;
+  }
+  if (this->has_rx_()) {
+    this->rx_storage_ = new uint8_t[this->rx_buffer_size_];  // NOLINT(cppcoreguidelines-owning-memory)
+    ring_buf_init(&this->rx_ring_, this->rx_buffer_size_, this->rx_storage_);
+    this->polled_rx_ = uart_irq_rx_ready(this->device_) == -ENOSYS;
+    if (this->polled_rx_)
+      return;
+    uart_irq_callback_user_data_set(this->device_, ZephyrUARTComponent::rx_isr, this);
+    uart_irq_rx_enable(this->device_);
+  }
+  this->disable_loop();
+}
+
+void ZephyrUARTComponent::loop() { this->drain_polled_rx_(); }
+
+void ZephyrUARTComponent::drain_polled_rx_() {
+  // Bounded, so a source that sends faster than this drains can't hold up loop()
+  uint8_t byte;
+  for (size_t i = 0; i < this->rx_buffer_size_ && uart_poll_in(this->device_, &byte) == 0; i++) {
+    if (ring_buf_put(&this->rx_ring_, &byte, 1) == 0)
+      this->rx_overflow_ = this->rx_overflow_ + 1;
+  }
+}
+
+// On nRF52 the configured pins say which directions are wired; elsewhere the devicetree
+// routes the port, so it has both.
+bool ZephyrUARTComponent::has_tx_() const {
+#ifdef USE_NRF52
+  return this->tx_pin_ != nullptr;
+#else
+  return true;
+#endif
+}
+
+bool ZephyrUARTComponent::has_rx_() const {
+#ifdef USE_NRF52
+  return this->rx_pin_ != nullptr;
+#else
+  return true;
+#endif
+}
+
+bool ZephyrUARTComponent::configure_() {
+  struct uart_config config{};
+  config.baudrate = this->baud_rate_;
+  switch (this->parity_) {
+    case UART_CONFIG_PARITY_NONE:
+      config.parity = UART_CFG_PARITY_NONE;
       break;
-    case 6:
-      cfg.data_bits = UART_CFG_DATA_BITS_6;
+    case UART_CONFIG_PARITY_EVEN:
+      config.parity = UART_CFG_PARITY_EVEN;
       break;
-    case 7:
-      cfg.data_bits = UART_CFG_DATA_BITS_7;
+    case UART_CONFIG_PARITY_ODD:
+      config.parity = UART_CFG_PARITY_ODD;
       break;
     default:
-      cfg.data_bits = UART_CFG_DATA_BITS_8;
-      break;
-  }
-  cfg.flow_ctrl = UART_CFG_FLOW_CTRL_NONE;
-
-  int ret = uart_configure(dev, &cfg);
-  if (ret == -ENOSYS) {
-    // SEGGER RTT drivers do not support uart_configure
-    ESP_LOGD(TAG, "uart_configure not supported by driver, using driver defaults");
-  } else if (ret != 0) {
-    ESP_LOGE(TAG, "uart_configure failed: %d", ret);
-    this->mark_failed(LOG_STR("uart_configure failed"));
-    return;
-  }
-
-  this->rx_buf_mem_ = std::make_unique<uint8_t[]>(this->rx_buffer_size_);
-  ring_buf_init(&this->rx_rb_, static_cast<uint32_t>(this->rx_buffer_size_), this->rx_buf_mem_.get());
-  this->uart_dev_ = dev;
-  compiler_barrier();  // ensure uart_dev_ write is visible before IRQ is armed
-
-  this->polled_rx_ = uart_irq_rx_ready(dev) == -ENOSYS;
-  if (this->polled_rx_) {
-    ESP_LOGD(TAG, "UART device '%s' has no interrupt-driven RX -- polling instead", this->port_label_);
-  } else {
-    uart_irq_callback_user_data_set(dev, uart_irq_handler_s, this);
-    uart_irq_rx_enable(dev);
-    this->disable_loop();
-  }
-}
-
-void ZephyrUartComponent::loop() { this->drain_polled_rx_(); }
-
-void ZephyrUartComponent::drain_polled_rx_() {
-  // Bounded so a source that produces faster than we drain can't monopolize loop().
-  uint8_t c;
-  for (size_t i = 0; i < this->rx_buffer_size_ && uart_poll_in(this->uart_dev_, &c) == 0; i++) {
-    unsigned int key = irq_lock();
-    uint32_t written = ring_buf_put(&this->rx_rb_, &c, 1);
-    irq_unlock(key);
-    if (written == 0) {
-      atomic_inc(&this->rx_overflow_count_);
-    }
-  }
-}
-
-void ZephyrUartComponent::dump_config() {
-  ESP_LOGCONFIG(TAG, "UART (Zephyr):");
-  ESP_LOGCONFIG(TAG, "  Port: %s", this->port_label_);
-  if (this->tx_pin_name_[0] != '\0') {
-    ESP_LOGCONFIG(TAG, "  TX Pin: %s", this->tx_pin_name_);
-    ESP_LOGCONFIG(TAG, "  RX Pin: %s", this->rx_pin_name_);
-  }
-  if (this->uart_dev_ == nullptr) {
-    ESP_LOGCONFIG(TAG, "  Status: NOT READY");
-    return;
-  }
-  ESP_LOGCONFIG(TAG, "  Baud Rate: %u bps", this->baud_rate_);
-  ESP_LOGCONFIG(TAG, "  Data Bits: %u", this->data_bits_);
-  ESP_LOGCONFIG(TAG, "  Parity: %s", LOG_STR_ARG(parity_to_str(this->parity_)));
-  ESP_LOGCONFIG(TAG, "  Stop Bits: %u", this->stop_bits_);
-  ESP_LOGCONFIG(TAG, "  RX Buffer: %zu bytes", this->rx_buffer_size_);
-  if (const atomic_val_t dropped = atomic_get(&this->rx_overflow_count_); dropped > 0) {
-    ESP_LOGW(TAG, "  RX Overflow: %u byte(s) dropped", static_cast<unsigned>(dropped));
-  }
-}
-
-void ZephyrUartComponent::write_array(const uint8_t *data, size_t len) {
-  if (this->uart_dev_ == nullptr) {
-    return;
-  }
-  for (size_t i = 0; i < len; i++) {
-    uart_poll_out(this->uart_dev_, data[i]);
-#ifdef USE_UART_DEBUGGER
-    this->debug_callback_.call(UART_DIRECTION_TX, data[i]);
-#endif
-  }
-}
-
-bool ZephyrUartComponent::peek_byte(uint8_t *data) {
-  if (this->uart_dev_ == nullptr) {
-    return false;
-  }
-  if (this->polled_rx_) {
-    this->drain_polled_rx_();
-  }
-  unsigned int key = irq_lock();
-  bool result = !ring_buf_is_empty(&this->rx_rb_) && ring_buf_peek(&this->rx_rb_, data, 1) == 1;
-  irq_unlock(key);
-  return result;
-}
-
-bool ZephyrUartComponent::read_array(uint8_t *data, size_t len) {
-  if (this->uart_dev_ == nullptr || len == 0) {
-    return false;
-  }
-
-  size_t i = 0;
-  while (i < len) {
-    if (!this->check_read_timeout_()) {
+      ESP_LOGE(TAG, "Parity %s is not supported", LOG_STR_ARG(parity_to_str(this->parity_)));
       return false;
-    }
-    unsigned int key = irq_lock();
-    uint32_t got = ring_buf_get(&this->rx_rb_, data + i, static_cast<uint32_t>(len - i));
-    irq_unlock(key);
-    if (got == 0) {
-      return false;
-    }
-#ifdef USE_UART_DEBUGGER
-    for (uint32_t j = 0; j < got; j++) {
-      this->debug_callback_.call(UART_DIRECTION_RX, data[i + j]);
-    }
-#endif
-    i += got;
+  }
+  config.stop_bits = this->stop_bits_ == 2 ? UART_CFG_STOP_BITS_2 : UART_CFG_STOP_BITS_1;
+  config.data_bits = static_cast<uint8_t>(UART_CFG_DATA_BITS_5 + (this->data_bits_ - 5));
+  config.flow_ctrl = UART_CFG_FLOW_CTRL_NONE;
+  int err = uart_configure(this->device_, &config);
+  if (err == -ENOSYS) {
+    // SEGGER RTT has no line settings
+    ESP_LOGD(TAG, "uart_configure() is not supported by the driver, using its defaults");
+    return true;
+  }
+  if (err != 0) {
+    ESP_LOGE(TAG, "uart_configure() failed for %" PRIu32 " baud, %u data bits, parity %s, %u stop bits: %d",
+             this->baud_rate_, this->data_bits_, LOG_STR_ARG(parity_to_str(this->parity_)), this->stop_bits_, err);
+    return false;
   }
   return true;
 }
 
-size_t ZephyrUartComponent::available() {
-  if (this->uart_dev_ == nullptr) {
-    return 0;
+void ZephyrUARTComponent::load_settings(bool dump_config) {
+  if (this->is_failed() || this->device_ == nullptr || !device_is_ready(this->device_) || !this->configure_())
+    return;
+  if (dump_config) {
+    ESP_LOGCONFIG(TAG, "UART bus was reloaded.");
+    this->dump_config();
   }
-  if (this->polled_rx_) {
-    this->drain_polled_rx_();
-  }
-  unsigned int key = irq_lock();
-  uint32_t count = ring_buf_size_get(&this->rx_rb_);
-  irq_unlock(key);
-  return count;
 }
 
-UARTFlushResult ZephyrUartComponent::flush() {
-  // uart_poll_out is synchronous — all bytes already written by write_array
+void ZephyrUARTComponent::rx_isr(const struct device *device, void *user_data) {
+  auto *self = static_cast<ZephyrUARTComponent *>(user_data);
+  bool received = false;
+  while (uart_irq_update(device) > 0 && uart_irq_rx_ready(device) > 0) {
+    uint8_t *space;
+    uint32_t claimed = ring_buf_put_claim(&self->rx_ring_, &space, self->rx_buffer_size_);
+    if (claimed == 0) {
+      // The buffer is full: drain the FIFO so the interrupt clears, and count what is lost
+      uint8_t discard[16];
+      int dropped = uart_fifo_read(device, discard, sizeof(discard));
+      if (dropped <= 0)
+        break;
+      self->rx_overflow_ = self->rx_overflow_ + dropped;
+      continue;
+    }
+    int got = uart_fifo_read(device, space, claimed);
+    ring_buf_put_finish(&self->rx_ring_, got > 0 ? got : 0);
+    if (got <= 0)
+      break;
+    received = true;
+  }
+  if (received)
+    wake_loop_any_context();
+}
+
+void ZephyrUARTComponent::dump_config() {
+  ESP_LOGCONFIG(TAG, "UART Bus:");
+  ESP_LOGCONFIG(TAG, "  Device: %s", this->device_ != nullptr ? this->device_->name : "none");
+#ifdef USE_NRF52
+  LOG_PIN("  TX Pin: ", this->tx_pin_);
+  LOG_PIN("  RX Pin: ", this->rx_pin_);
+#else
+  if (this->tx_pin_name_[0] != '\0') {
+    ESP_LOGCONFIG(TAG,
+                  "  TX Pin: %s\n"
+                  "  RX Pin: %s",
+                  this->tx_pin_name_, this->rx_pin_name_);
+  }
+#endif
+  if (this->has_rx_()) {
+    ESP_LOGCONFIG(TAG, "  RX Buffer Size: %u", (unsigned) this->rx_buffer_size_);
+  }
+  ESP_LOGCONFIG(TAG,
+                "  Baud Rate: %" PRIu32 " baud\n"
+                "  Data Bits: %u\n"
+                "  Parity: %s\n"
+                "  Stop bits: %u",
+                this->baud_rate_, this->data_bits_, LOG_STR_ARG(parity_to_str(this->parity_)), this->stop_bits_);
+  this->check_logger_conflict();
+}
+
+void ZephyrUARTComponent::write_array(const uint8_t *data, size_t len) {
+  if (this->is_failed() || this->device_ == nullptr || !this->has_tx_() || len == 0)
+    return;
+  // uart_poll_out() waits for the previous byte, so a long write at a low baud rate outlasts the watchdog
+  for (size_t i = 0; i < len; i++) {
+    uart_poll_out(this->device_, data[i]);
+    App.feed_wdt();
+  }
+  this->last_tx_start_us_ = micros();
+  this->tx_pending_ = true;
+#ifdef USE_UART_DEBUGGER
+  // After the whole array, so that a slow callback does not split it
+  for (size_t i = 0; i < len; i++) {
+    this->debug_callback_.call(UART_DIRECTION_TX, data[i]);
+  }
+#endif
+}
+
+bool ZephyrUARTComponent::peek_byte(uint8_t *data) {
+  if (!this->has_peek_) {
+    if (!this->check_read_timeout_())
+      return false;
+    if (ring_buf_get(&this->rx_ring_, &this->peek_buffer_, 1) != 1)
+      return false;
+    this->has_peek_ = true;
+  }
+  *data = this->peek_buffer_;
+  return true;
+}
+
+bool ZephyrUARTComponent::read_array(uint8_t *data, size_t len) {
+  if (len == 0)
+    return true;
+  if (!this->check_read_timeout_(len))
+    return false;
+  size_t offset = 0;
+  if (this->has_peek_) {
+    data[0] = this->peek_buffer_;
+    this->has_peek_ = false;
+    offset = 1;
+  }
+  if (offset < len)
+    ring_buf_get(&this->rx_ring_, data + offset, len - offset);
+#ifdef USE_UART_DEBUGGER
+  for (size_t i = 0; i < len; i++) {
+    this->debug_callback_.call(UART_DIRECTION_RX, data[i]);
+  }
+#endif
+  uint32_t overflow = this->rx_overflow_;
+  if (overflow != this->rx_overflow_reported_) {
+    ESP_LOGW(TAG, "RX buffer full: %" PRIu32 " bytes lost", overflow - this->rx_overflow_reported_);
+    this->rx_overflow_reported_ = overflow;
+  }
+  return true;
+}
+
+size_t ZephyrUARTComponent::available() {
+  if (this->rx_storage_ == nullptr)
+    return 0;
+  if (this->polled_rx_)
+    this->drain_polled_rx_();
+  return ring_buf_size_get(&this->rx_ring_) + (this->has_peek_ ? 1 : 0);
+}
+
+UARTFlushResult ZephyrUARTComponent::flush() {
+  if (!this->tx_pending_)
+    return UARTFlushResult::UART_FLUSH_RESULT_SUCCESS;
+  this->tx_pending_ = false;
+  // uart_poll_out() returns once the last byte has started: wait for its start, data, parity and stop bits,
+  // plus one bit
+  const uint32_t bits =
+      1 + this->data_bits_ + (this->parity_ == UART_CONFIG_PARITY_NONE ? 0 : 1) + this->stop_bits_ + 1;
+  const uint32_t frame_us = (bits * 1000000 + this->baud_rate_ - 1) / this->baud_rate_;
+  const uint32_t elapsed = micros() - this->last_tx_start_us_;
+  if (elapsed < frame_us)
+    delayMicroseconds(frame_us - elapsed);
   return UARTFlushResult::UART_FLUSH_RESULT_ASSUMED_SUCCESS;
 }
 

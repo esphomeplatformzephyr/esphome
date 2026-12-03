@@ -1,10 +1,15 @@
 """Tests for the stm32: platform."""
 
+from argparse import Namespace
+import asyncio
 from pathlib import Path
+from types import ModuleType
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from esphome.components import stm32
+from esphome.components.stm32.zephyr_variants import stm32c5
 from esphome.components.zephyr import (
     zephyr_add_prj_conf,
     zephyr_data,
@@ -26,7 +31,7 @@ from esphome.const import (
     PLATFORM_STM32,
     Toolchain,
 )
-from esphome.core import CORE
+from esphome.core import CORE, CoroPriority
 from esphome.schema_extractors import SCHEMA_EXTRACT
 
 
@@ -121,7 +126,9 @@ def test_schema_extract_gives_the_platform_schema() -> None:
 
 def test_toolchain_schema_lists_only_the_families_variants() -> None:
     with pytest.raises(cv.Invalid, match="Unknown value"):
-        zephyr_toolchain_schema(frozenset({"other"}))({CONF_VARIANT: "STM32C5"})
+        zephyr_toolchain_schema({"OTHER": ModuleType("other")})(
+            {CONF_VARIANT: "STM32C5"}
+        )
 
 
 def test_copy_files_writes_the_zephyr_build_files(tmp_path: Path) -> None:
@@ -135,3 +142,25 @@ def test_copy_files_writes_the_zephyr_build_files(tmp_path: Path) -> None:
 
     assert (tmp_path / "zephyr" / "prj.conf").read_text() == "CONFIG_REBOOT=y\n"
     assert (tmp_path / "zephyr" / "app.overlay").is_file()
+
+
+def test_to_code_runs_the_zephyr_code_generation_with_the_variant() -> None:
+    """At PLATFORM priority, so the workspace is installed before any devicetree read."""
+    assert stm32.to_code.priority == float(CoroPriority.PLATFORM)
+    CORE.toolchain = Toolchain.ZEPHYR
+    with patch(
+        "esphome.components.zephyr.zephyr_toolchain_to_code", new=AsyncMock()
+    ) as to_code:
+        asyncio.run(stm32.to_code({CONF_VARIANT: "STM32C5"}))
+    to_code.assert_awaited_once_with({CONF_VARIANT: "STM32C5"}, stm32c5)
+
+
+def test_run_compile_claims_the_build() -> None:
+    """True tells the compile command the platform built it."""
+    args = Namespace()
+    CORE.toolchain = Toolchain.ZEPHYR
+    with patch(
+        "esphome.components.zephyr.run_compile", new=MagicMock(return_value=True)
+    ) as run_compile:
+        assert stm32.run_compile(args, {}) is True
+    run_compile.assert_called_once_with(args, {})

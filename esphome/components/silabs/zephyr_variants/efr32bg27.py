@@ -81,10 +81,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # only), same shape as efr32mg24/nrf52 -- move/offset need no scratch, "swap" would.
     swap_methods=frozenset({"move", "offset"}),
     adc_ain_map=_ADC_AIN_MAP,
-    # The dataclass default ("uart0"/"uart1") doesn't exist here -- Silicon Labs
-    # nodes are usartN/eusartN, and this board's console is usart1, not usart0.
-    # Empty forces DTS auto-discovery, which always puts zephyr,console at UART0.
-    uart_node_labels={},
     uart_valid_pins={"tx": _GPIO_MATRIX_PINS, "rx": _GPIO_MATRIX_PINS},
     spi_valid_pins={
         "clk": _GPIO_MATRIX_PINS,

@@ -75,7 +75,6 @@ from esphome.components.zephyr.pinctrl import (
 from esphome.components.zephyr.variants import (
     NCS,
     SILABS,
-    ZEPHYR_MAINLINE,
     ZephyrModule,
     ZephyrModuleTemplate,
 )
@@ -1902,9 +1901,12 @@ def test_upload_program_resolves_variant_and_flashes(tmp_path: Path) -> None:
         patch("esphome.upload_targets.get_port_type", return_value=PortType.SERIAL),
         patch("esphome.__main__.check_permissions"),
         patch(
-            "esphome.components.zephyr.framework.check_and_install",
-            return_value=("python_bin", "framework_path", {}),
+            "esphome.components.zephyr.framework.check_and_install"
         ) as mock_west_install,
+        patch(
+            "esphome.components.zephyr.framework.install_toolchain",
+            return_value=Path("/sdk"),
+        ),
         patch(
             "esphome.components.zephyr.build_zephyr.run_west_flash",
             return_value=True,
@@ -2674,17 +2676,6 @@ def test_zephyr_toolchain_store() -> None:
     assert zephyr_data() is rtos_store
 
 
-def test_zephyr_additional_framework_projects_mainline_takes_the_family_hals() -> None:
-
-    with patch(
-        "esphome.components.zephyr.zephyr_variant_family_module",
-        return_value=VARIANTS["STM32C5"].family_module,
-    ):
-        assert zephyr_additional_framework_projects(ZEPHYR_MAINLINE) == frozenset(
-            {"hal_stm32"}
-        )
-
-
 @pytest.mark.parametrize(
     ("sysbuild_conf", "expected"),
     [
@@ -2710,13 +2701,14 @@ def test_zephyr_additional_framework_projects_ncs_takes_nrf52s_list(
             "esphome.components.zephyr.zephyr_data",
             return_value={KEY_SYSBUILD_CONF: sysbuild_conf},
         ),
+        patch("esphome.components.zephyr.zephyr_manifest", return_value=NCS),
     ):
-        assert zephyr_additional_framework_projects(NCS) == frozenset(expected)
+        assert zephyr_additional_framework_projects() == frozenset(expected)
 
 
 def test_zephyr_additional_framework_projects_silabs_adds_nothing() -> None:
-
-    assert zephyr_additional_framework_projects(SILABS) == frozenset()
+    with patch("esphome.components.zephyr.zephyr_manifest", return_value=SILABS):
+        assert zephyr_additional_framework_projects() == frozenset()
 
 
 def test_toolchain_schema_caps_the_board_name() -> None:

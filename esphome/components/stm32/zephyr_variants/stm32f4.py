@@ -74,11 +74,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # stm32f4.dtsi): 4095 x 256 / 32000 =~ 32.76s real ceiling, below the generic 60s
     # schema max.
     watchdog_max_timeout_ms=32000,
-    # Explicitly empty, not the {"UART0": "uart0", "UART1": "uart1"} default: STM32
-    # boards don't share a portable UART naming or console convention (nucleo_f401re's
-    # console is usart2, other STM32F4 boards use different instances). Empty tells
-    # resolve_uart_node_label() (dts_lookup.py) to resolve hardware_uart per board.
-    uart_node_labels={},
     die_temp_nodes=("die_temp", "adc1", "adc123_common"),
 )
 
@@ -126,7 +121,7 @@ def to_code(config: ConfigType) -> None:
     # larger do) -- resolved from the board's own DTS rather than assumed. The node
     # ships `status = "disabled"` in the SoC dtsi itself with no board turning it on,
     # so it has to be enabled explicitly once found.
-    rng_label = get_rng_node_label(config[CONF_BOARD])
+    rng_label = get_rng_node_label(config[CONF_BOARD], "st,stm32-rng")
     if rng_label is not None:
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
         zephyr_add_overlay(f'&{rng_label} {{ status = "okay"; }};')

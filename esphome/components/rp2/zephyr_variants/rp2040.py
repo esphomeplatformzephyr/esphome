@@ -81,7 +81,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     swap_methods=frozenset({"move", "offset"}),
     gpio_port_width=30,
     adc1_channel_map=_ADC_CHANNEL_MAP,
-    uart_node_labels={},
     # RP2040's GPIO function-select mux ties each pin to exactly one fixed UART
     # instance+role, repeating every 4 pins -- verified against
     # dt-bindings/pinctrl/rpi-pico-pinctrl-common.h. No overlap between uart0/uart1.

@@ -10,14 +10,13 @@ from esphome.types import ConfigType
 from ..const import VARIANT_STM32C5, VARIANT_STM32F1, VARIANT_STM32F4
 
 FAMILY = "stm32"
+# Fetched on mainline Zephyr, which skips the vendor HALs no build asks for
+ADDITIONAL_FRAMEWORK_PROJECTS: frozenset[str] = frozenset({"hal_stm32"})
 
 # Software UART drivers (devicetree compatible strings) that work on this family,
 # on top of its hardware UARTs.
 UART_DRIVERS: frozenset[str] = frozenset({SEGGER_RTT_UART})
 
-# Vendor HAL west projects this family builds against on mainline Zephyr; the other
-# vendor HALs are not fetched.
-ADDITIONAL_FRAMEWORK_PROJECTS: frozenset[str] = frozenset({"hal_stm32"})
 # CPU architecture (see ZephyrVariant.cpu_arch)
 CPU_ARCH = "arm"
 # Kind of USB UART (see ZephyrVariant.usb_uart_type)

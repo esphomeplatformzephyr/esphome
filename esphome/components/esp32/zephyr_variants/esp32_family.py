@@ -291,28 +291,14 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
         return False
 
     from esphome.__main__ import check_permissions  # noqa: PLC0415
-    from esphome.components.zephyr import (  # noqa: PLC0415
-        zephyr_additional_framework_projects,
-        zephyr_data,
-        zephyr_manifest,
-    )
+    from esphome.components.zephyr import zephyr_data, zephyr_west_install  # noqa: PLC0415
     from esphome.components.zephyr.build_zephyr import run_west_flash  # noqa: PLC0415
     from esphome.components.zephyr.const import KEY_RUNNER  # noqa: PLC0415
-    from esphome.components.zephyr.framework import check_and_install as west_install  # noqa: PLC0415
     from esphome.core import CORE, EsphomeError  # noqa: PLC0415
 
     check_permissions(host)
 
-    version = str(CORE.framework_version)
-    manifest = zephyr_manifest()
-    python_bin, framework_path, west_env = west_install(
-        manifest,
-        version,
-        zephyr_additional_framework_projects(manifest),
-        zephyr_data()["west_version"],
-        zephyr_data()["ninja_version"],
-        zephyr_data()["sdk_source"],
-    )
+    python_bin, framework_path, west_env = zephyr_west_install()
 
     build_dir = CORE.relative_build_path(".west_build")
     speed = getattr(args, "upload_speed", None)

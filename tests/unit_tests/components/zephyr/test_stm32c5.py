@@ -327,7 +327,7 @@ def test_to_code(
     ):
         stm32c5.to_code({CONF_BOARD: NUCLEO})
 
-    mock_rng.assert_called_once_with(NUCLEO)
+    mock_rng.assert_called_once_with(NUCLEO, "st,stm32-rng")
     mock_prefs.assert_called_once_with()
     mock_define.assert_any_call("ESPHOME_VARIANT", "STM32C5")
     mock_conf.assert_any_call(prj_conf, True)

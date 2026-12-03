@@ -39,14 +39,11 @@ from .const import (
     CONF_SINGLE_SLOT,
     CONF_SNIPPETS,
     CONF_WEST_VERSION,
-    KEY_BOARD_DIR_CACHE,
     KEY_BOARD_EDT_CACHE,
+    KEY_BOARD_LOOKUP_CACHE,
     KEY_BOARD_ROOT,
-    KEY_BOARD_YAML_CACHE,
     KEY_BOOT_LAYOUT,
     KEY_BOOTLOADER,
-    KEY_CPP_PATH,
-    KEY_DTS_INCLUDE_PATHS,
     KEY_EXTRA_BUILD_FILES,
     KEY_KCONFIG,
     KEY_MODULE_OVERRIDES,
@@ -178,8 +175,8 @@ class ZephyrVariant:
     boards: list[str] = field(default_factory=list)  # empty = accept any board
     # Toolchain identifiers supported by this variant (StrEnum values from esphome.const.Toolchain).
     valid_toolchains: tuple[str, ...] = ("platformio",)
-    # Zephyr SDK cross-compiler name (arg to setup.sh -t / ZEPHYR_TOOLCHAIN_VARIANT).
-    toolchain: str | None = None
+    # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"
+    toolchain: str
     # Binary blobs required by this variant: (west_module, allow_regex, sentinel_name).
     # allow_regex filters the module's blob list to the chip-specific subset, though
     # some HALs (e.g. hal_espressif with BLE) need ".*" since Zephyr's CMake verifies
@@ -296,20 +293,12 @@ class ZephyrVariant:
     # dtsi names it "pinctrl0" instead. Threaded through the SPI, UART and I2C
     # pinctrl-overlay builders.
     pinctrl_node_label: str = "pinctrl"
-    # Devicetree node labels backing the `logger: hardware_uart: UART0`/`UART1` symbolic
-    # selections. ESP32-family and nRF52 boards both label their two console-capable UARTs
-    # uart0/uart1, so that's the default; nRF54 series numbers peripheral instances instead
-    # (e.g. uart20/uart30 on the nrf54l15dk), so that variant overrides this map.
-    uart_node_labels: dict[str, str] = field(
-        default_factory=lambda: {"UART0": "uart0", "UART1": "uart1"}
-    )
     # Devicetree node labels of this variant's PWM peripheral instances, in
     # zephyr_pwm's block-allocation order. nRF52840 numbers them pwm0-pwm3; nRF54L
-    # series numbers peripheral instances instead (pwm20-pwm22), same convention as
-    # uart_node_labels above. RP2040/RP2350 expose a single "pwm" controller node
-    # covering every slice, so their list repeats that same label once per slice
-    # (block-allocation order still needs one entry per block). Empty = no PWM
-    # support wired up.
+    # series numbers peripheral instances instead (pwm20-pwm22). RP2040/RP2350 expose a
+    # single "pwm" controller node covering every slice, so their list repeats that same
+    # label once per slice (block-allocation order still needs one entry per block).
+    # Empty = no PWM support wired up.
     pwm_node_labels: list[str] = field(default_factory=list)
     # Channels per PWM block on this variant's hardware -- a block is one counter
     # with a single shared period, so this many channels must share one frequency.
@@ -518,11 +507,7 @@ def set_variant_core_data(
     user: dict | None = None,
     kconfig: str | None = None,
     fake_board_manifest: str | None = None,
-    cpp_path: str | None = None,
-    board_dir_cache: dict | None = None,
-    dts_include_paths: list | None = None,
     board_edt_cache: dict | None = None,
-    board_yaml_cache: dict | None = None,
     board_root: Path | None = None,
     shields: list[str] | None = None,
     shield_root: Path | None = None,
@@ -532,14 +517,10 @@ def set_variant_core_data(
     The keywords after ``runner`` replace a field's start value."""
     zephyr_set_core_data({**config, KEY_BOOTLOADER: bootloader})
     zephyr_data()[KEY_VARIANT_RESOLVED] = resolved
-    # The devicetree caches, filled as code generation reads the board
-    zephyr_data()[KEY_CPP_PATH] = ""
-    zephyr_data()[KEY_DTS_INCLUDE_PATHS] = None
-    zephyr_data()[KEY_BOARD_DIR_CACHE] = {}
     zephyr_data()[KEY_BOARD_EDT_CACHE] = {}
+    zephyr_data()[KEY_BOARD_LOOKUP_CACHE] = {}
     CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] = KEY_ZEPHYR
     CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] = resolved.version
-    zephyr_data()[KEY_BOARD_YAML_CACHE] = {}
     zephyr_data()["fake_board_manifest"] = None
     zephyr_data()["blobs"] = []
     zephyr_data()[KEY_RUNNER] = runner
@@ -581,16 +562,8 @@ def set_variant_core_data(
         zephyr_data()[KEY_KCONFIG] = kconfig
     if fake_board_manifest is not None:
         zephyr_data()["fake_board_manifest"] = fake_board_manifest
-    if cpp_path is not None:
-        zephyr_data()[KEY_CPP_PATH] = cpp_path
-    if board_dir_cache is not None:
-        zephyr_data()[KEY_BOARD_DIR_CACHE] = board_dir_cache
-    if dts_include_paths is not None:
-        zephyr_data()[KEY_DTS_INCLUDE_PATHS] = dts_include_paths
     if board_edt_cache is not None:
         zephyr_data()[KEY_BOARD_EDT_CACHE] = board_edt_cache
-    if board_yaml_cache is not None:
-        zephyr_data()[KEY_BOARD_YAML_CACHE] = board_yaml_cache
     if board_root is not None:
         zephyr_data()[KEY_BOARD_ROOT] = board_root
     if shields is not None:
