@@ -935,12 +935,20 @@ class EsphomeCore:
         if self.is_libretiny:
             return self.relative_pioenvs_path(self.name, "firmware.uf2")
         if self.using_toolchain_zephyr:
-            # OTA writes this file's bytes straight into MCUboot's secondary
-            # slot, so it must be the MCUboot-signed app image, not the merged flash image
-            # used for initial serial flashing.
-            return self.relative_build_path(
-                ".west_build", "zephyr", "zephyr", "zephyr.signed.bin"
+            from esphome.components.zephyr.const import (
+                BOOTLOADER_MCUBOOT,
+                KEY_BOOTLOADER,
+                KEY_ZEPHYR,
             )
+
+            # OTA writes this file's bytes straight into MCUboot's secondary slot,
+            # so with MCUboot it must be the signed app image; sysbuild nests the app.
+            name = (
+                "zephyr.signed.bin"
+                if self.data[KEY_ZEPHYR][KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT
+                else "zephyr.bin"
+            )
+            return self.relative_build_path(".west_build", "zephyr", "zephyr", name)
         if self.is_host:
             # Host builds produce a native ELF/Mach-O named `program`.
             return self.relative_pioenvs_path(self.name, "program")

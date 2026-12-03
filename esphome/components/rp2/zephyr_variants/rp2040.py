@@ -149,6 +149,7 @@ def to_code(config: ConfigType) -> None:
         zephyr_add_prj_conf,
         zephyr_add_sysbuild_conf,
         zephyr_data,
+        zephyr_entropy_to_code,
         zephyr_setup_preferences,
     )
 
@@ -159,7 +160,8 @@ def to_code(config: ConfigType) -> None:
     zephyr_setup_preferences()
     zephyr_add_prj_conf("REBOOT", True)
     zephyr_add_prj_conf("HWINFO", True)
-    zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
+    # No hardware RNG
+    zephyr_entropy_to_code(None)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

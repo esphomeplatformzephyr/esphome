@@ -44,7 +44,11 @@ def to_code(config: ConfigType) -> None:
     """REQUIRES_FULL_LIBCPP selects GLIBCXX_LIBCPP; without it Zephyr defaults
     to MINIMAL_LIBCPP, which has no STL and breaks ESPHome's C++ headers."""
     import esphome.codegen as cg  # noqa: PLC0415
-    from esphome.components.zephyr import zephyr_add_prj_conf, zephyr_variant  # noqa: PLC0415 -- avoids circular import at module load
+    from esphome.components.zephyr import (  # noqa: PLC0415 -- avoids circular import at module load
+        zephyr_add_prj_conf,
+        zephyr_entropy_to_code,
+        zephyr_variant,
+    )
     from esphome.components.zephyr.variants import variant_value  # noqa: PLC0415
     from esphome.const import CONF_AP, CONF_FRAMEWORK, CONF_LOG_LEVEL, CONF_WIFI  # noqa: PLC0415
     from esphome.core import CORE  # noqa: PLC0415
@@ -56,8 +60,7 @@ def to_code(config: ConfigType) -> None:
     xtensa = variant_value(zephyr_variant(), "cpu_arch") == "xtensa"
     if xtensa:
         zephyr_add_prj_conf("FPU", True)
-    # random_bytes() uses sys_rand_get(), which requires the entropy subsystem.
-    zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
+    zephyr_entropy_to_code("espressif,esp32-trng")
     # arch_stack_walk() isn't implemented for Xtensa (ESP32, S3); RISC-V
     # (esp32_h2/c6/c5/c3) does implement it and enables ARCH_HAS_STACKWALK
     # unconditionally, so no EXTRA_EXCEPTION_INFO is needed there either.

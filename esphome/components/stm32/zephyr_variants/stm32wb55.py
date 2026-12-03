@@ -100,13 +100,12 @@ def config_schema(config: ConfigType) -> ConfigType:
 
 def to_code(config: ConfigType) -> None:
     from esphome.components.zephyr import (
-        zephyr_add_overlay,
         zephyr_add_prj_conf,
         zephyr_add_sysbuild_conf,
         zephyr_data,
+        zephyr_entropy_to_code,
         zephyr_setup_preferences,
     )
-    from esphome.components.zephyr.dts_lookup import get_rng_node_label
 
     cg.add_build_flag("-DUSE_ZEPHYR_VARIANT_STM32WB55")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
@@ -117,14 +116,7 @@ def to_code(config: ConfigType) -> None:
     # get_mac_address_raw() (zephyr/core.cpp) derives the MAC from the unique ID via hwinfo.
     zephyr_add_prj_conf("HWINFO", True)
 
-    # STM32WB55 has a true RNG (dts/arm/st/wb/stm32wb.dtsi's rng@58001000) needed for its
-    # BLE security stack -- present on every WB55 board, unlike F401/F411 which have none.
-    rng_label = get_rng_node_label(config[CONF_BOARD], "st,stm32-rng")
-    if rng_label is not None:
-        zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
-        zephyr_add_overlay(f'&{rng_label} {{ status = "okay"; }};')
-    else:
-        zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
+    zephyr_entropy_to_code("st,stm32-rng")
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

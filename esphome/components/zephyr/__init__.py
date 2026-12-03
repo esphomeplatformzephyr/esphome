@@ -72,6 +72,7 @@ from .const import (
     CONF_SINGLE_SLOT,
     CONF_SNIPPET_SOURCE,
     CONF_SNIPPETS,
+    KEY_APP_OVERLAY,
     KEY_BOARD,
     KEY_BOARD_ROOT,
     KEY_BOOT_LAYOUT,
@@ -106,6 +107,7 @@ from .dts_lookup import (  # noqa: F401
     get_can_controller_labels,
     get_pinctrl_group_property,
     get_pinctrl_states,
+    get_rng_node_label,
     normalize_dts_label,
     resolve_uart_node_label,
     resolve_zephyr_bus,
@@ -248,6 +250,8 @@ class ZephyrData(TypedDict):
     shield_root: NotRequired[Path | None]
     # Resolved framework: snippet_source: dir, or board_root, or None
     snippet_root: NotRequired[Path | None]
+    # framework: overlays: app:, which the devicetree step reads too
+    app_overlay: NotRequired[str | None]
     # capability -> template, requested via request_zephyr_module(). Not yet resolved
     # to a version -- a framework: modules: override (module_overrides) may still apply
     # before final resolution in run_compile(), so resolving eagerly here could raise
@@ -336,6 +340,26 @@ def zephyr_add_overlay(content: str, image: str = "") -> None:
         # A chunk without a trailing newline would merge onto the next chunk's first line
         data[KEY_OVERLAY][image] += "\n"
     data[KEY_OVERLAY][image] += textwrap.dedent(content)
+
+
+def zephyr_entropy_to_code(rng_compat: str | None, advice: str = "") -> None:
+    """Give random_bytes() an entropy source: the board's zephyr,entropy choice, else
+    the SoC's first `rng_compat` node, enabled; else Zephyr's insecure test generator.
+    `rng_compat` None: the chip has no hardware source to use. `advice` ends the
+    warning the test generator gets."""
+    board = zephyr_data()[KEY_BOARD]
+    if rng_compat is not None and (label := get_rng_node_label(board, rng_compat)):
+        zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
+        zephyr_add_overlay(f'&{label} {{ status = "okay"; }};')
+        return
+    zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
+    _LOGGER.warning(
+        "Board '%s' has no hardware random number source ESPHome can use, so an "
+        "insecure software one is used (CONFIG_TEST_RANDOM_GENERATOR). WPA2 and "
+        "TLS keys are not secure.%s",
+        board,
+        f" {advice}" if advice else "",
+    )
 
 
 def zephyr_add_overlay_builder(func: Callable[[], str]) -> None:
@@ -1797,6 +1821,7 @@ def zephyr_config_schema(
     zephyr_data()[KEY_SHIELDS] = shields
     zephyr_data()[KEY_SHIELD_ROOT] = shield_root
     zephyr_data()[KEY_SNIPPET_ROOT] = snippet_root
+    zephyr_data()[KEY_APP_OVERLAY] = framework[CONF_OVERLAYS].get("app")
     return config
 
 
@@ -2158,6 +2183,26 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
     return True
 
 
+def zephyr_board_cmake_args() -> list[str]:
+    """CMake arguments for the board_source:, shields: and snippet_source: roots and
+    the shields, which the build and the devicetree step both need. Zephyr looks
+    for shields under BOARD_ROOT; it has no SHIELD_ROOT."""
+    data = zephyr_data()
+    args = []
+    # A shield beside its custom board shares that board's root
+    if roots := dict.fromkeys(
+        str(root)
+        for root in (data[KEY_BOARD_ROOT], data[KEY_SHIELD_ROOT])
+        if root is not None
+    ):
+        args.append(f"-DBOARD_ROOT={';'.join(roots)}")
+    if shields := data[KEY_SHIELDS]:
+        args.append(f"-DSHIELD={';'.join(shields)}")
+    if (snippet_root := data[KEY_SNIPPET_ROOT]) is not None:
+        args.append(f"-DSNIPPET_ROOT={snippet_root}")
+    return args
+
+
 def run_compile(args: object, config: ConfigType) -> bool:
     """Build a platform's Zephyr variant with west."""
     # deferred: the variants module imports this one
@@ -2237,15 +2282,7 @@ def run_compile(args: object, config: ConfigType) -> bool:
         # Sysbuild still configures MCUboot, which the app's signing needs;
         # only its compile is skipped.
         west_args += ["--domain", "zephyr"]
-    cmake_args = []
-    if (board_root := zephyr_data().get(KEY_BOARD_ROOT)) is not None:
-        cmake_args.append(f"-DBOARD_ROOT={board_root}")
-    if (shield_root := zephyr_data().get(KEY_SHIELD_ROOT)) is not None:
-        cmake_args.append(f"-DSHIELD_ROOT={shield_root}")
-    if shields := zephyr_data()[KEY_SHIELDS]:
-        cmake_args.append(f"-DSHIELD={';'.join(shields)}")
-    if (snippet_root := zephyr_data().get(KEY_SNIPPET_ROOT)) is not None:
-        cmake_args.append(f"-DSNIPPET_ROOT={snippet_root}")
+    cmake_args = zephyr_board_cmake_args()
     west_cmd = west_build_command(
         python_executable,
         board,

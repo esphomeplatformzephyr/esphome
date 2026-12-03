@@ -50,7 +50,7 @@ def to_code(config: ConfigType) -> None:
     """REQUIRES_FULL_LIBCPP selects GLIBCXX_LIBCPP; without it Zephyr defaults
     to MINIMAL_LIBCPP, which has no STL and breaks ESPHome's C++ headers."""
     import esphome.codegen as cg  # noqa: PLC0415
-    from esphome.components.zephyr import zephyr_add_prj_conf  # noqa: PLC0415 -- avoids circular import at module load
+    from esphome.components.zephyr import zephyr_add_prj_conf, zephyr_entropy_to_code  # noqa: PLC0415 -- avoids circular import at module load
     from esphome.const import CONF_AP, CONF_FRAMEWORK, CONF_LOG_LEVEL, CONF_WIFI  # noqa: PLC0415
     from esphome.core import CORE  # noqa: PLC0415
 
@@ -58,8 +58,7 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("REQUIRES_FULL_LIBCPP", True)
     # SiWx917 is Cortex-M4F -- has a hardware FPU.
     zephyr_add_prj_conf("FPU", True)
-    # random_bytes() uses sys_rand_get(), which requires the entropy subsystem.
-    zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
+    zephyr_entropy_to_code("silabs,siwx91x-rng")
     # ARM Cortex-M's ARCH_HAS_STACKWALK only defaults on when EXTRA_EXCEPTION_INFO
     # is also set (arch/arm/core/Kconfig selects the dependency it needs). SiWx917
     # is Cortex-M4F, same treatment as nordic/silabs/stm32/renesas.

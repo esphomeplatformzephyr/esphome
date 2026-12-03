@@ -38,10 +38,10 @@ def install() -> Iterator[MagicMock]:
 
 @pytest.fixture
 def board(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A board whose devicetree has only an RNG."""
+    """A board with an empty devicetree; the entropy source is not looked up."""
     use_empty_devicetree(monkeypatch)
     monkeypatch.setattr(dts_lookup, "log_board_capabilities", MagicMock())
-    monkeypatch.setattr(stm32c5, "get_rng_node_label", lambda board, compat: "rng")
+    monkeypatch.setattr(stm32c5, "zephyr_entropy_to_code", lambda compat: None)
 
 
 def _prj_conf() -> dict[str, object]:

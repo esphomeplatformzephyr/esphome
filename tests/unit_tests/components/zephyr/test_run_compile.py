@@ -8,7 +8,12 @@ import pytest
 
 from esphome.components import stm32
 from esphome.components.zephyr import run_compile, zephyr_data
-from esphome.components.zephyr.const import KEY_BOARD_ROOT, KEY_SHIELDS, KEY_SNIPPETS
+from esphome.components.zephyr.const import (
+    KEY_BOARD_ROOT,
+    KEY_SHIELD_ROOT,
+    KEY_SHIELDS,
+    KEY_SNIPPETS,
+)
 from esphome.const import KEY_CORE, Toolchain
 from esphome.core import CORE, EsphomeError
 
@@ -74,6 +79,7 @@ def test_modules_join_the_cmake_lists(build: MagicMock, tmp_path: Path) -> None:
 def test_board_root_shields_and_snippets(build: MagicMock, tmp_path: Path) -> None:
     zephyr_data()[KEY_BOARD_ROOT] = tmp_path / "boards"
     zephyr_data()[KEY_SHIELDS] = ["a", "b"]
+    zephyr_data()[KEY_SHIELD_ROOT] = tmp_path / "shields"
     zephyr_data()[KEY_SNIPPETS] = ["cdc-acm-console"]
 
     run_compile(None, {})
@@ -82,7 +88,9 @@ def test_board_root_shields_and_snippets(build: MagicMock, tmp_path: Path) -> No
     split = cmd.index("--")
     assert cmd[cmd.index("-S") + 1] == "cdc-acm-console"
     assert cmd.index("-S") < split
-    assert f"-DBOARD_ROOT={tmp_path / 'boards'}" in cmd[split:]
+    # Zephyr looks for shields under BOARD_ROOT; it has no SHIELD_ROOT
+    assert f"-DBOARD_ROOT={tmp_path / 'boards'};{tmp_path / 'shields'}" in cmd[split:]
+    assert not any(arg.startswith("-DSHIELD_ROOT=") for arg in cmd)
     assert "-DSHIELD=a;b" in cmd[split:]
 
 

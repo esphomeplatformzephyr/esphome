@@ -107,6 +107,7 @@ def to_code(config: ConfigType) -> None:
         zephyr_add_prj_conf,
         zephyr_add_sysbuild_conf,
         zephyr_data,
+        zephyr_entropy_to_code,
         zephyr_setup_preferences,
     )
 
@@ -119,10 +120,8 @@ def to_code(config: ConfigType) -> None:
     # get_mac_address_raw() (zephyr/core.cpp) derives the MAC from the unique ID via hwinfo.
     zephyr_add_prj_conf("HWINFO", True)
 
-    # No STM32F1 die has a true RNG peripheral (dts/arm/st/f1 has no rng@ node anywhere
-    # in the family, unlike F4 where larger members do) -- unconditional, no per-board
-    # detection needed.
-    zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
+    # No STM32F1 has an RNG
+    zephyr_entropy_to_code(None)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

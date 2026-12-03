@@ -159,9 +159,6 @@ def to_code(config: ConfigType) -> None:
     # rp2040 is Cortex-M0+, no hardware FPU; rp2350 is Cortex-M33, which has one.
     if zephyr_variant_name() != VARIANT_RP2040:
         zephyr_add_prj_conf("FPU", True)
-    # No ENTROPY_GENERATOR here: rp2040 has no hardware RNG at all; rp2350's does
-    # exist but Zephyr's driver for it hangs the whole boot sequence (unbounded
-    # busy-wait, no timeout -- see rp2350.py's TEST_RANDOM_GENERATOR).
     # ARM Cortex-M's ARCH_HAS_STACKWALK only defaults on when EXTRA_EXCEPTION_INFO
     # is also set (arch/arm/core/Kconfig selects the dependency it needs).
     log_level = config[CONF_FRAMEWORK][CONF_LOG_LEVEL]

@@ -81,13 +81,12 @@ def config_schema(config: ConfigType) -> ConfigType:
 
 def to_code(config: ConfigType) -> None:
     from esphome.components.zephyr import (
-        zephyr_add_overlay,
         zephyr_add_prj_conf,
         zephyr_add_sysbuild_conf,
         zephyr_data,
+        zephyr_entropy_to_code,
         zephyr_setup_preferences,
     )
-    from esphome.components.zephyr.dts_lookup import get_rng_node_label
 
     cg.add_build_flag("-DUSE_ZEPHYR_VARIANT_MCXN236")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
@@ -106,13 +105,8 @@ def to_code(config: ConfigType) -> None:
         # Without a warning time the driver rejects hal.cpp's callback plus reset.
         zephyr_add_prj_conf("WDT_MCUX_WWDT_WARNING_INTERRUPT_CFG", 1023)
 
-    # Older SoC dtsi files have no TRNG node.
-    rng_label = get_rng_node_label(config[CONF_BOARD], "nxp,els-trng")
-    if rng_label is not None:
-        zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
-        zephyr_add_overlay(f'&{rng_label} {{ status = "okay"; }};')
-    else:
-        zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
+    # Older SoC dtsi files have no TRNG node
+    zephyr_entropy_to_code("nxp,els-trng")
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

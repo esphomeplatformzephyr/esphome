@@ -173,9 +173,6 @@ class Logger final : public Component {
 #if defined(USE_ARDUINO) && !defined(USE_ESP32)
   Stream *get_hw_serial() const { return this->hw_serial_; }
 #endif
-#ifdef USE_ZEPHYR
-  const device *get_uart_dev() const { return this->uart_dev_; }
-#endif
 #ifdef USE_ESP32
   /// UART_NUM_0 when logging to USB
   constexpr uart_port_t get_uart_num() const {

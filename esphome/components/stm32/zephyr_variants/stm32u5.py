@@ -101,13 +101,12 @@ def config_schema(config: ConfigType) -> ConfigType:
 
 def to_code(config: ConfigType) -> None:
     from esphome.components.zephyr import (
-        zephyr_add_overlay,
         zephyr_add_prj_conf,
         zephyr_add_sysbuild_conf,
         zephyr_data,
+        zephyr_entropy_to_code,
         zephyr_setup_preferences,
     )
-    from esphome.components.zephyr.dts_lookup import get_rng_node_label
 
     cg.add_build_flag("-DUSE_ZEPHYR_VARIANT_STM32U5")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
@@ -118,18 +117,7 @@ def to_code(config: ConfigType) -> None:
     # get_mac_address_raw() (zephyr/core.cpp) derives the MAC from the unique ID via hwinfo.
     zephyr_add_prj_conf("HWINFO", True)
 
-    # Every STM32U5 member has a true RNG, but the node ships `status = "disabled"` in
-    # the SoC dtsi itself (dts/arm/st/u5/stm32u5.dtsi's rng@420c0800), so it has to be
-    # enabled explicitly -- stm32u5g9j_dk1 happens to enable it in its own DTS, a custom
-    # board may not. Resolved from the board's own DTS rather than assumed, same as
-    # stm32f4/stm32wb55: without this the CSPRNG choice silently falls back to the
-    # insecure TEST_CSPRNG_GENERATOR instead of failing loudly.
-    rng_label = get_rng_node_label(config[CONF_BOARD], "st,stm32-rng")
-    if rng_label is not None:
-        zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
-        zephyr_add_overlay(f'&{rng_label} {{ status = "okay"; }};')
-    else:
-        zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
+    zephyr_entropy_to_code("st,stm32-rng")
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

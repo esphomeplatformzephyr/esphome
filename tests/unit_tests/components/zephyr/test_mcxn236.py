@@ -7,13 +7,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from esphome.components.nxp.zephyr_variants import mcxn236
-from esphome.components.zephyr.const import BOOTLOADER_MCUBOOT, KEY_BOOTLOADER
+from esphome.components.zephyr.const import (
+    BOOTLOADER_MCUBOOT,
+    KEY_BOARD,
+    KEY_BOOTLOADER,
+)
 from esphome.const import CONF_BOARD, CONF_WATCHDOG_TIMEOUT
 from esphome.core import TimePeriod
 
 BOARD = "frdm_mcxn236"
 _ZEPHYR = "esphome.components.zephyr"
-_DTS = "esphome.components.zephyr.dts_lookup"
 
 
 def _run_to_code(
@@ -31,8 +34,11 @@ def _run_to_code(
         patch(f"{_ZEPHYR}.zephyr_add_overlay") as mock_overlay,
         patch(f"{_ZEPHYR}.zephyr_add_sysbuild_conf") as mock_sysbuild,
         patch(f"{_ZEPHYR}.zephyr_setup_preferences") as mock_prefs,
-        patch(f"{_ZEPHYR}.zephyr_data", return_value={KEY_BOOTLOADER: bootloader}),
-        patch(f"{_DTS}.get_rng_node_label", return_value=rng_label) as mock_rng,
+        patch(
+            f"{_ZEPHYR}.zephyr_data",
+            return_value={KEY_BOOTLOADER: bootloader, KEY_BOARD: BOARD},
+        ),
+        patch(f"{_ZEPHYR}.get_rng_node_label", return_value=rng_label) as mock_rng,
         patch.object(mcxn236.cg, "add_build_flag"),
         patch.object(mcxn236.cg, "add_define"),
     ):

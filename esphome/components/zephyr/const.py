@@ -39,6 +39,7 @@ CONF_SNIPPETS = "snippets"
 CONF_SNIPPET_SOURCE = "snippet_source"
 CONF_WEST_VERSION = "west_version"
 
+KEY_APP_OVERLAY: Final = "app_overlay"
 KEY_BOARD: Final = "board"
 KEY_BOARD_ROOT: Final = "board_root"
 KEY_BOOTLOADER: Final = "bootloader"

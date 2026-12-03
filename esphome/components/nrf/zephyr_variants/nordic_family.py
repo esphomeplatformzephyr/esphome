@@ -2,7 +2,6 @@
 pinctrl overlay generation in zephyr/__init__.py."""
 
 from collections.abc import Callable
-import logging
 
 from esphome.components.zephyr.const import (
     BOOTLOADER_MCUBOOT,
@@ -13,7 +12,6 @@ from esphome.types import ConfigType
 
 FAMILY = "nordic"
 
-_LOGGER = logging.getLogger(__name__)
 
 # Devicetree property nordic pinctrl groups pack all their signal macros into.
 PROPERTY_NAME = "psels"
@@ -46,11 +44,11 @@ def to_code(config: ConfigType) -> None:
     import esphome.codegen as cg  # noqa: PLC0415
     from esphome.components.zephyr import (  # noqa: PLC0415 -- avoids circular import at module load
         zephyr_add_prj_conf,
+        zephyr_entropy_to_code,
         zephyr_framework_type,
         zephyr_variant,  # noqa: PLC0415
     )
     from esphome.const import CONF_FRAMEWORK, CONF_LOG_LEVEL  # noqa: PLC0415
-    from esphome.core import CORE  # noqa: PLC0415
 
     from ...nrf52.framework import include_west_project  # noqa: PLC0415
 
@@ -62,15 +60,10 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("REQUIRES_FULL_LIBCPP", True)
     zephyr_add_prj_conf("FPU", True)
     if zephyr_variant().rng_needs_second_core and zephyr_framework_type() != "ncs":
-        # Insecure software PRNG, as on rp2040/rp2350; ENTROPY_GENERATOR would fail to link.
-        zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
-        if "network" in CORE.config:
-            _LOGGER.warning(
-                "Mainline Zephyr has no hardware random number source on this "
-                "board's application core, so an insecure software one is used "
-                "(CONFIG_TEST_RANDOM_GENERATOR). WPA2 and TLS keys are not secure. "
-                "Use the NCS framework (the default) for a hardware source."
-            )
+        # On the other core; ENTROPY_GENERATOR would fail to link
+        zephyr_entropy_to_code(
+            None, "Use the NCS framework (the default) for a hardware source."
+        )
     else:
         # random_bytes() uses sys_rand_get(), which requires the entropy subsystem.
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)

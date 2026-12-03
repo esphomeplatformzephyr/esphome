@@ -708,13 +708,20 @@ class TestEsphomeCore:
             "foo/build/.pioenvs/test-device/firmware.uf2"
         )
 
-    def test_firmware_bin__zephyr(self, target):
-        """The Zephyr toolchain's MCUboot-signed app image, nested by sysbuild."""
+    @pytest.mark.parametrize(
+        ("bootloader", "image"),
+        [("mcuboot", "zephyr.signed.bin"), ("none", "zephyr.bin")],
+    )
+    def test_firmware_bin__zephyr(self, target, bootloader: str, image: str) -> None:
+        """The signed app image with MCUboot, the plain one without; sysbuild nests both."""
+        from esphome.components.zephyr.const import KEY_BOOTLOADER, KEY_ZEPHYR
+
         target.name = "test-device"
         target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "stm32"}
+        target.data[KEY_ZEPHYR] = {KEY_BOOTLOADER: bootloader}
         target.toolchain = const.Toolchain.ZEPHYR
         assert target.firmware_bin == Path(
-            "foo/build/.west_build/zephyr/zephyr/zephyr.signed.bin"
+            f"foo/build/.west_build/zephyr/zephyr/{image}"
         )
 
     def test_firmware_bin__host(self, target):

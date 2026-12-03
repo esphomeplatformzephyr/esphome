@@ -19,8 +19,14 @@ import pytest
 
 from esphome.components.zephyr import dts_lookup
 from esphome.components.zephyr.const import (
+    KEY_APP_OVERLAY,
     KEY_BOARD_EDT_CACHE,
     KEY_BOARD_LOOKUP_CACHE,
+    KEY_BOARD_ROOT,
+    KEY_SHIELD_ROOT,
+    KEY_SHIELDS,
+    KEY_SNIPPET_ROOT,
+    KEY_SNIPPETS,
     KEY_ZEPHYR,
 )
 from esphome.components.zephyr.dts_lookup import (
@@ -145,9 +151,14 @@ class _Step:
             data = self.edt if isinstance(self.edt, bytes) else pickle.dumps(self.edt)
             (out / "edt.pickle").write_bytes(data)
             dts = str(self.dts).replace(" ", "\\ ")
-            (out / "zephyr.dts.d").write_text(
-                f"empty_file.o: {self.empty_c} \\\n {dts} \\\n {self.dtsi}\n"
-            )
+            # Zephyr appends EXTRA_DTC_OVERLAY_FILE after the board's files
+            extra = [
+                arg.split("=", 1)[1]
+                for arg in cmd
+                if arg.startswith("-DEXTRA_DTC_OVERLAY_FILE=")
+            ]
+            deps = " \\\n ".join([str(self.empty_c), dts, str(self.dtsi), *extra])
+            (out / "zephyr.dts.d").write_text(f"empty_file.o: {deps}\n")
             (out / "dts_bindings_used.txt").write_text(f"{self.binding}\n")
             # CMake-style paths, as Zephyr writes them
             paths = "".join(f"\n     - '{d.as_posix()}'" for d in self.board_dirs)
@@ -165,7 +176,15 @@ def touch(path: Path, offset: float) -> None:
 
 @pytest.fixture
 def step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Step:
-    CORE.data[KEY_ZEPHYR] = {KEY_BOARD_EDT_CACHE: {}}
+    CORE.data[KEY_ZEPHYR] = {
+        KEY_BOARD_EDT_CACHE: {},
+        KEY_BOARD_ROOT: None,
+        KEY_SHIELDS: [],
+        KEY_SHIELD_ROOT: None,
+        KEY_SNIPPETS: [],
+        KEY_SNIPPET_ROOT: None,
+        KEY_APP_OVERLAY: None,
+    }
     return _Step(tmp_path, monkeypatch)
 
 
@@ -195,6 +214,60 @@ def test_get_edt_runs_zephyrs_dts_step(step: _Step) -> None:
     assert step.installed == [(step.workspace, TOOLCHAIN)]
     # Before unpickling: edt.pickle's classes come from the workspace's edtlib
     assert step.edtlib_bases == [step.workspace / "zephyr"]
+
+
+def test_get_edt_reads_the_boards_extras(step: _Step, tmp_path: Path) -> None:
+    """board_source:, shields:, snippets: and the user's app overlay reach the
+    devicetree step as they reach the build, ahead of -P."""
+    data = CORE.data[KEY_ZEPHYR]
+    data[KEY_BOARD_ROOT] = tmp_path / "boards"
+    data[KEY_SHIELDS] = ["a", "b"]
+    data[KEY_SHIELD_ROOT] = tmp_path / "shields"
+    data[KEY_SNIPPETS] = ["s1", "s2"]
+    data[KEY_SNIPPET_ROOT] = tmp_path / "snippets"
+    data[KEY_APP_OVERLAY] = '&uart0 { status = "okay"; };'
+
+    _get_edt(BOARD)
+
+    overlay = CORE.relative_build_path(".zephyr_dts", "user_app.overlay")
+    [(cmd, _)] = step.calls
+    extras = cmd[cmd.index("-DMODULES=dts") + 1 : cmd.index("-P")]
+    assert extras == [
+        f"-DBOARD_ROOT={tmp_path / 'boards'};{tmp_path / 'shields'}",
+        "-DSHIELD=a;b",
+        f"-DSNIPPET_ROOT={tmp_path / 'snippets'}",
+        "-DSNIPPET=s1;s2",
+        f"-DEXTRA_DTC_OVERLAY_FILE={overlay}",
+    ]
+    assert overlay.read_text() == data[KEY_APP_OVERLAY]
+    # Outside the app folder, where Zephyr would take it as app.overlay
+    assert overlay.parent != CORE.relative_build_path(".zephyr_dts", "app")
+
+
+def test_get_edt_shares_a_board_root_with_its_shield(
+    step: _Step, tmp_path: Path
+) -> None:
+    CORE.data[KEY_ZEPHYR][KEY_BOARD_ROOT] = tmp_path / "boards"
+    CORE.data[KEY_ZEPHYR][KEY_SHIELD_ROOT] = tmp_path / "boards"
+
+    _get_edt(BOARD)
+
+    [(cmd, _)] = step.calls
+    assert f"-DBOARD_ROOT={tmp_path / 'boards'}" in cmd
+
+
+def test_get_edt_reruns_when_the_app_overlay_is_edited(step: _Step) -> None:
+    CORE.data[KEY_ZEPHYR][KEY_APP_OVERLAY] = "/ { };"
+    _get_edt(BOARD)
+    overlay = CORE.relative_build_path(".zephyr_dts", "user_app.overlay")
+    touch(overlay, -500)
+    # Unchanged text keeps the file's time, so the last run is reused
+    _second_build()
+    assert len(step.calls) == 1
+
+    CORE.data[KEY_ZEPHYR][KEY_APP_OVERLAY] = "/ { chosen { }; };"
+    _second_build()
+    assert len(step.calls) == 2
 
 
 def test_get_edt_is_read_once_per_board(step: _Step) -> None:

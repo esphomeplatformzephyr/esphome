@@ -39,6 +39,7 @@ from .const import (
     CONF_SINGLE_SLOT,
     CONF_SNIPPETS,
     CONF_WEST_VERSION,
+    KEY_APP_OVERLAY,
     KEY_BOARD_EDT_CACHE,
     KEY_BOARD_LOOKUP_CACHE,
     KEY_BOARD_ROOT,
@@ -538,6 +539,7 @@ def set_variant_core_data(
     zephyr_data()[KEY_SHIELDS] = []
     zephyr_data()[KEY_SHIELD_ROOT] = None
     zephyr_data()[KEY_SNIPPET_ROOT] = None
+    zephyr_data()[KEY_APP_OVERLAY] = None
     zephyr_data()[KEY_SINGLE_SLOT] = framework.get(CONF_SINGLE_SLOT, False)
     zephyr_data()[KEY_PARTITION_REQUIREMENTS] = []
     zephyr_data()[KEY_USER] = {}

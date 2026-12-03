@@ -181,7 +181,7 @@ def test_zephyr_uart3_codegen(
     monkeypatch.setattr(
         zephyr,
         "resolve_uart_node_label",
-        lambda board, hw_uart, labels: hw_uart.lower(),
+        lambda board, hw_uart: hw_uart.lower(),
     )
     generate_main("tests/component_tests/logger/test_logger_zephyr_uart3.yaml")
     defines = {d.name: str(d.value) for d in CORE.defines}

@@ -18,9 +18,15 @@ import yaml
 
 import esphome.config_validation as cv
 from esphome.core import CORE, EsphomeError
-from esphome.helpers import write_file
+from esphome.helpers import write_file, write_file_if_changed
 
-from .const import KEY_BOARD_EDT_CACHE, KEY_BOARD_LOOKUP_CACHE, KEY_ZEPHYR
+from .const import (
+    KEY_APP_OVERLAY,
+    KEY_BOARD_EDT_CACHE,
+    KEY_BOARD_LOOKUP_CACHE,
+    KEY_SNIPPETS,
+    KEY_ZEPHYR,
+)
 from .framework import (
     build_workspace,
     get_build_env,
@@ -75,6 +81,8 @@ _ENV_PREFIXES_NOT_HASHED = ("SSH_", "VSCODE_", "WSL_", "EFC_")
 _RUN_ARGS = "esphome_dts_args.json"
 # Its list of the run's input files
 _INPUTS = "inputs"
+# framework: overlays: app:, written for the step
+_USER_OVERLAY = "user_app.overlay"
 
 
 class _DtsReadError(Exception):
@@ -109,7 +117,7 @@ def _reuse_or_build_edt(board: str) -> Any:
     compiler, and load the edt.pickle it writes; the last run's when none of its
     inputs changed. Raises _DtsReadError."""
     # deferred: zephyr's __init__ imports this module
-    from . import zephyr_variant
+    from . import zephyr_board_cmake_args, zephyr_data, zephyr_variant
 
     # build_workspace raises without a variant
     python, framework_path = get_build_paths(*build_workspace())
@@ -130,9 +138,18 @@ def _reuse_or_build_edt(board: str) -> Any:
         "-B",
         str(build_dir),
         "-DMODULES=dts",
-        "-P",
-        str(zephyr_base / _PACKAGE_HELPER),
+        *zephyr_board_cmake_args(),
     ]
+    if snippets := zephyr_data()[KEY_SNIPPETS]:
+        cmd.append(f"-DSNIPPET={';'.join(snippets)}")
+    if (app_overlay := zephyr_data()[KEY_APP_OVERLAY]) is not None:
+        # Outside app_dir, where a newly added app.overlay would not rerun the
+        # step; rewritten only when changed, so its time tells an edit apart
+        overlay_file = build_dir / _USER_OVERLAY
+        write_file_if_changed(overlay_file, app_overlay)
+        cmd.append(f"-DEXTRA_DTC_OVERLAY_FILE={overlay_file}")
+    # -D arguments must come before -P
+    cmd += ["-P", str(zephyr_base / _PACKAGE_HELPER)]
     env = get_build_env(python, framework_path, sdk_path, None)
     # Zephyr reads many of its settings from the environment; a hash, since it
     # may hold secrets
@@ -366,7 +383,8 @@ def _scan_bus_node_labels(board: str, bus: str, by_class: bool) -> list[str]:
     disabled: list[str] = []
     unlabeled: list[str] = []
     for node in edt.nodes:
-        if bus not in (node.classes if by_class else node.buses):
+        # NCS 3.4's edtlib has no Node.classes; its nRF chips have no CAN controller
+        if bus not in (getattr(node, "classes", ()) if by_class else node.buses):
             continue
         if not node.labels:
             unlabeled.append(node.path)

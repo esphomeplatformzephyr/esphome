@@ -37,7 +37,7 @@ def _run(framework_type: str, config: dict) -> None:
     ("framework_type", "config", "kconfig", "warns"),
     [
         ("zephyr", {"network": {}}, "TEST_RANDOM_GENERATOR", True),
-        ("zephyr", {}, "TEST_RANDOM_GENERATOR", False),
+        ("zephyr", {}, "TEST_RANDOM_GENERATOR", True),
         ("ncs", {"network": {}}, "ENTROPY_GENERATOR", False),
     ],
 )

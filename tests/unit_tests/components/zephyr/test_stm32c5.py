@@ -297,41 +297,25 @@ def test_reset_over_usb_touches_the_xiao_at_2001_baud(
         mock_serial.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("rng_label", "prj_conf", "overlays"),
-    [
-        ("rng", "ENTROPY_GENERATOR", ['&rng { status = "okay"; };']),
-        (None, "TEST_RANDOM_GENERATOR", []),
-    ],
-)
 @pytest.mark.parametrize("bootloader", ["", BOOTLOADER_MCUBOOT])
-def test_to_code(
-    tmp_path: Path,
-    rng_label: str | None,
-    prj_conf: str,
-    overlays: list[str],
-    bootloader: str,
-) -> None:
-    """The RNG is enabled when the board's SoC has one, else the test generator is
-    used; MCUboot builds also set the sysbuild options."""
+def test_to_code(tmp_path: Path, bootloader: str) -> None:
+    """The SoC's RNG is the entropy source; MCUboot builds also set the sysbuild
+    options."""
     _state(tmp_path, NUCLEO)
     CORE.data[KEY_ZEPHYR]["bootloader"] = bootloader
     with (
-        patch(f"{_C5}.zephyr_add_prj_conf") as mock_conf,
-        patch(f"{_C5}.zephyr_add_overlay") as mock_overlay,
+        patch(f"{_C5}.zephyr_add_prj_conf"),
         patch(f"{_C5}.zephyr_add_sysbuild_conf") as mock_sysbuild,
         patch(f"{_C5}.zephyr_setup_preferences") as mock_prefs,
-        patch(f"{_C5}.get_rng_node_label", return_value=rng_label) as mock_rng,
+        patch(f"{_C5}.zephyr_entropy_to_code") as mock_entropy,
         patch.object(stm32c5.cg, "add_define") as mock_define,
         patch.object(stm32c5.cg, "add_build_flag"),
     ):
         stm32c5.to_code({CONF_BOARD: NUCLEO})
 
-    mock_rng.assert_called_once_with(NUCLEO, "st,stm32-rng")
+    mock_entropy.assert_called_once_with("st,stm32-rng")
     mock_prefs.assert_called_once_with()
     mock_define.assert_any_call("ESPHOME_VARIANT", "STM32C5")
-    mock_conf.assert_any_call(prj_conf, True)
-    assert [c.args[0] for c in mock_overlay.call_args_list] == overlays
     if bootloader == BOOTLOADER_MCUBOOT:
         mock_sysbuild.assert_any_call("BOOTLOADER_MCUBOOT", True)
         mock_sysbuild.assert_any_call("BOOT_SIGNATURE_TYPE_ECDSA_P256", True)
