@@ -55,7 +55,7 @@ KEY_PM_STATIC: Final = "pm_static"
 KEY_PRJ_CONF: Final = "prj_conf"
 KEY_RUNNER: Final = "runner"
 # Stashed onto the `framework: source:` dict itself (not ZephyrData) by
-# dts_fetch.resolve_sdk_source_version(), which resolves a moving git ref (branch,
+# source_version.resolve_sdk_source_version(), which resolves a moving git ref (branch,
 # or an omitted ref: meaning "default branch") to one concrete commit SHA per run.
 # framework.py's SDK install reads this instead of re-resolving the moving ref
 # against its own timer, so a single build can't silently mix commits.

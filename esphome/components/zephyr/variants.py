@@ -68,6 +68,7 @@ from .const import (
 )
 from .framework_helpers import FrameworkSource
 from .partitions import BootLayout
+from .source_version import resolve_sdk_source_version
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -456,10 +457,6 @@ def resolve_variant(
         )
 
     if source is not None:
-        from .dts_fetch import (  # deferred: avoid import cycle (dts_fetch imports VARIANTS)
-            resolve_sdk_source_version,
-        )
-
         if source[CONF_TYPE] == TYPE_GIT and CONF_URL not in source:
             source[CONF_URL] = manifest.source.url
         with cv.prepend_path([CONF_FRAMEWORK, CONF_SOURCE]):

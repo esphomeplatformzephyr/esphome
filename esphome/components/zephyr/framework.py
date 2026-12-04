@@ -340,7 +340,7 @@ def _check_and_install(
     (CONF_WEST_VERSION/CONF_NINJA_VERSION). source, if given (framework: source:),
     overrides which Zephyr gets fetched: a git fork/branch/ref, cloned into ESPHome's
     cache like the official source and pinned to the commit
-    dts_fetch.resolve_sdk_source_version() resolved (KEY_SDK_SOURCE_RESOLVED_REF), or a
+    source_version.resolve_sdk_source_version() resolved (KEY_SDK_SOURCE_RESOLVED_REF), or a
     `local:` checkout used where it is (its parent folder becomes the workspace).
 
     projects: the projects this build needs beyond the SDK's required ones (a

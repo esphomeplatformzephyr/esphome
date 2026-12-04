@@ -1997,7 +1997,7 @@ def test_upload_program_restore_keeps_pinned_git_source_without_resolving() -> N
         return manifest.default_version
 
     with patch(
-        "esphome.components.zephyr.dts_fetch.resolve_sdk_source_version",
+        "esphome.components.zephyr.variants.resolve_sdk_source_version",
         side_effect=fake_resolve,
     ) as resolve:
         validated = _validate_zephyr_config(
@@ -2020,7 +2020,7 @@ def test_upload_program_restore_turns_local_source_path_back_into_path(
     CORE.config_path = tmp_path / "test.yaml"
     manifest = VARIANTS["ESP32"].manifest
     with patch(
-        "esphome.components.zephyr.dts_fetch.resolve_sdk_source_version",
+        "esphome.components.zephyr.variants.resolve_sdk_source_version",
         return_value=manifest.default_version,
     ):
         validated = _validate_zephyr_config(

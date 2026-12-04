@@ -1,4 +1,4 @@
-"""Unit tests for esphome.components.zephyr.dts_fetch."""
+"""Unit tests for esphome.components.zephyr.source_version."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from esphome.components.zephyr.const import KEY_SDK_SOURCE_RESOLVED_REF
-from esphome.components.zephyr.dts_fetch import (
+from esphome.components.zephyr.source_version import (
     _parse_zephyr_version_file,
     _resolve_git_head,
     _sdk_source_cache_key,
@@ -28,7 +28,7 @@ from esphome.core import TimePeriodSeconds
 def install_lock() -> Iterator[MagicMock]:
     """Keep the cache's lock file out of the real tools cache."""
     with patch(
-        "esphome.components.zephyr.dts_fetch.install_lock",
+        "esphome.components.zephyr.source_version.install_lock",
         side_effect=lambda root, name: nullcontext(),
     ) as lock:
         yield lock
@@ -85,7 +85,7 @@ def test_resolve_sdk_source_version_sets_resolved_ref_on_cache_hit(
 
     with (
         patch(
-            "esphome.components.zephyr.dts_fetch._sdk_source_version_cache_root",
+            "esphome.components.zephyr.source_version._sdk_source_version_cache_root",
             return_value=tmp_path,
         ),
         patch("subprocess.run") as mock_run,
@@ -134,7 +134,7 @@ def _resolve_with(
 
     with (
         patch(
-            "esphome.components.zephyr.dts_fetch._sdk_source_version_cache_root",
+            "esphome.components.zephyr.source_version._sdk_source_version_cache_root",
             return_value=tmp_path,
         ),
         patch("subprocess.run", side_effect=run),
@@ -274,7 +274,7 @@ def test_parse_zephyr_version_file_rejects_missing_key(tmp_path: Path) -> None:
 # fetch_board_dts -- one branch per way of finding the Zephyr tree
 # ---------------------------------------------------------------------------
 
-_FETCH = "esphome.components.zephyr.dts_fetch"
+_FETCH = "esphome.components.zephyr.source_version"
 
 
 _FetchMocks = tuple[MagicMock, MagicMock, MagicMock]
