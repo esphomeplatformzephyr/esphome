@@ -25,7 +25,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, EsphomeError
 
-from . import dts_lookup, zephyr_framework_schema
+from . import dts_lookup, zephyr_framework_schema, zephyr_variant
 from .const import KEY_BOARD_LOOKUP_CACHE, KEY_ZEPHYR
 from .dts_lookup import board_row
 from .framework import build_workspace, get_build_paths, install_workspace_and_toolchain
@@ -211,9 +211,17 @@ def board_tables(
 
 def _lookup_answers(board: str, variant: ZephyrVariant) -> dict[str, Any]:
     """What every lookup answers for `board`, with each label its callers can ask."""
+    answers: dict[str, Any] = {
+        "uart": dts_lookup.get_uart_controller_labels(board),
+        "console": dts_lookup.get_console_uart_label(board),
+        "uart_map": dts_lookup.uart_node_label_map(board),
+        "watchdog": dts_lookup.get_watchdog_node_label(board),
+    }
+    # Variants with no RNG compatible look none up
+    if variant.rng_compat is not None:
+        answers["rng"] = dts_lookup.get_rng_node_label(board, variant.rng_compat)
     pin_property = getattr(variant.family_module, "PROPERTY_NAME", None)
     buses = {
-        "uart": dts_lookup.get_uart_controller_labels(board),
         "spi": dts_lookup.get_spi_controller_labels(board),
         "i2c": dts_lookup.get_i2c_controller_labels(board),
         "can": dts_lookup.get_can_controller_labels(board),
@@ -222,13 +230,8 @@ def _lookup_answers(board: str, variant: ZephyrVariant) -> dict[str, Any]:
         ports = variant.gpio_port_labels
     else:
         ports = tuple(str(port) for port in range(16))
-    pinctrl_labels = [*(label for labels in buses.values() for label in labels)]
-    pinctrl_labels += ["adc0", "usb"]
-    answers: dict[str, Any] = {
-        "buses": buses,
-        "console": dts_lookup.get_console_uart_label(board),
-        "uart_map": dts_lookup.format_uart_node_label_map(board),
-        "watchdog": dts_lookup.get_watchdog_node_label(board),
+    answers |= {
+        **buses,
         "cdc_acm": dts_lookup.get_existing_cdc_acm_uart_label(board),
         "nfct": dts_lookup.get_nfct_pins_node_label(board),
         "pm_states": dts_lookup.board_has_pm_states(board),
@@ -245,11 +248,10 @@ def _lookup_answers(board: str, variant: ZephyrVariant) -> dict[str, Any]:
             for port in ports
         },
     }
-    if variant.rng_compat is not None:
-        answers["rng"] = dts_lookup.get_rng_node_label(board, variant.rng_compat)
     if variant.swap_methods:
         answers["partitions"] = dts_lookup.get_board_partitions(board)
-    for label in pinctrl_labels:
+    pinctrl_labels = [*answers["uart"], *(label for b in buses.values() for label in b)]
+    for label in [*pinctrl_labels, "adc0", "usb"]:
         answers[f"has_pinctrl {label}"] = dts_lookup.has_pinctrl_configured(
             board, label
         )
@@ -276,8 +278,6 @@ def _check_row(
 ) -> None:
     """Raise unless every lookup answers from `row` as it does from the devicetree,
     without reading it."""
-    from . import zephyr_variant
-
     data = CORE.data[KEY_ZEPHYR]
     variant = zephyr_variant()
     data[KEY_BOARD_LOOKUP_CACHE] = {}
@@ -285,25 +285,26 @@ def _check_row(
     table = sys.modules[f"esphome.components.{platform}.{framework_type}_boards"]
     table.VERSION = str(CORE.framework_version)
     table.BOARDS = {board: row}
-    get_edt = dts_lookup._get_edt
+    get_edt = dts_lookup.get_edt
 
     def refuse(board: str) -> None:
         raise EsphomeError(f"Board {board}: a lookup read the devicetree, not the row")
 
-    dts_lookup._get_edt = refuse
+    dts_lookup.get_edt = refuse
     data[KEY_BOARD_LOOKUP_CACHE] = {}
     try:
         from_row = _lookup_answers(board, variant)
     finally:
-        dts_lookup._get_edt = get_edt
+        dts_lookup.get_edt = get_edt
         table.BOARDS = {}
         data[KEY_BOARD_LOOKUP_CACHE] = {}
-    if differ := [k for k in from_devicetree if from_row.get(k) != from_devicetree[k]]:
+    if differ := [
+        f"{k}: {from_row.get(k)!r}, not {answer!r}"
+        for k, answer in from_devicetree.items()
+        if from_row.get(k) != answer
+    ]:
         raise EsphomeError(
-            f"Board {board}: the row answers differently for "
-            + "; ".join(
-                f"{k}: {from_row.get(k)!r}, not {from_devicetree[k]!r}" for k in differ
-            )
+            f"Board {board}: the row answers differently for " + "; ".join(differ)
         )
 
 

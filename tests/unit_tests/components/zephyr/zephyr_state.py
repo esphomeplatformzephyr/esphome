@@ -110,7 +110,7 @@ def use_empty_devicetree(monkeypatch: pytest.MonkeyPatch) -> None:
     edt = SimpleNamespace(
         nodes=[], chosen_nodes={}, label2node={}, chosen_node=lambda name: None
     )
-    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
     monkeypatch.setattr(dts_lookup, "_board_table_row", lambda board: None)
 
 

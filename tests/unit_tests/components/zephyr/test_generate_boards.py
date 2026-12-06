@@ -18,7 +18,6 @@ from esphome.components.zephyr import (
     zephyr_framework_type,
     zephyr_variant_name,
 )
-from esphome.components.zephyr.const import KEY_ZEPHYR
 from esphome.components.zephyr.generate_boards import BoardTable
 from esphome.components.zephyr.variants import (
     NRF_CONNECT_SDK,
@@ -32,15 +31,10 @@ from esphome.const import (
     CONF_FRAMEWORK,
     CONF_TYPE,
     KEY_CORE,
-    KEY_FRAMEWORK_VERSION,
     KEY_TARGET_PLATFORM,
 )
 from esphome.core import CORE, EsphomeError
-from tests.unit_tests.components.zephyr.zephyr_state import (
-    FakeEdt,
-    FakeNode,
-    empty_zephyr_data,
-)
+from tests.unit_tests.components.zephyr.zephyr_state import FakeEdt, FakeNode
 
 # The fake board listings hold C5 boards only
 _C5_ONLY = {stm32c5.VARIANT.name: stm32c5}
@@ -261,7 +255,7 @@ def test_board_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(generate_boards, "install_workspace_and_toolchain", install)
     monkeypatch.setattr(generate_boards, "_list_boards", list_boards)
-    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
 
     tables = generate_boards.board_tables("stm32", _C5_ONLY, tmp_path)
 
@@ -412,12 +406,11 @@ def test_check_row(
     edt = FakeEdt(
         [FakeNode(["usart1"], ["uart"]), console], {"zephyr,console": console}
     )
-    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data(variant="STM32C5")
-    CORE.data[KEY_CORE] = {
-        KEY_TARGET_PLATFORM: "stm32",
-        KEY_FRAMEWORK_VERSION: cv.Version(4, 5, 0),
-    }
+    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "stm32"}
+    stm32c5.config_schema(
+        {CONF_BOARD: board, CONF_FRAMEWORK: zephyr_framework_schema()({})}
+    )
     table = ModuleType("esphome.components.stm32.zephyr_boards")
     table.BOARDS = {}
     monkeypatch.setitem(sys.modules, table.__name__, table)
@@ -506,7 +499,7 @@ def test_lookups_use_the_committed_board_table(
     def no_devicetree(board: str) -> None:
         raise AssertionError(f"read the devicetree of {board}")
 
-    monkeypatch.setattr(dts_lookup, "_get_edt", no_devicetree)
+    monkeypatch.setattr(dts_lookup, "get_edt", no_devicetree)
     assert CORE.framework_version == cv.Version.parse(table.VERSION)
     generate_boards._lookup_answers(board, module.VARIANT)
 

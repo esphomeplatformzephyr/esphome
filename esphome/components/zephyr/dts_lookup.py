@@ -370,7 +370,7 @@ def _rerun_reason(
     return None
 
 
-def _get_edt(board: str) -> Any:
+def get_edt(board: str) -> Any:
     """The parsed devicetree of `board`, read once per board and build. Raises
     EsphomeError when it can't be read."""
     # Set with the variant; nrf52 has none
@@ -460,7 +460,7 @@ def _bus_node_labels(board: str, bus: str, *, by_class: bool = False) -> list[st
 
 
 def _scan_bus_node_labels(board: str, bus: str, by_class: bool) -> list[str]:
-    edt = _get_edt(board)
+    edt = get_edt(board)
     enabled: list[str] = []
     disabled: list[str] = []
     unlabeled: list[str] = []
@@ -502,7 +502,7 @@ def _find_node_label_by_compat(
     labelled one. Read once per board."""
 
     def build() -> str | None:
-        for node in _get_edt(board).nodes:
+        for node in get_edt(board).nodes:
             if (
                 compat in node.compats
                 and node.labels
@@ -584,7 +584,7 @@ def _binding_folder(node: Any) -> str | None:
 
 
 def _find_watchdog(board: str) -> tuple[str | None, bool]:
-    edt = _get_edt(board)
+    edt = get_edt(board)
     aliased = None
     for node in edt.nodes:
         if "watchdog0" in node.aliases:
@@ -624,7 +624,7 @@ def get_console_uart_label(board: str) -> str | None:
 
 
 def _chosen_label(board: str, chosen: str) -> str | None:
-    node = _get_edt(board).chosen_node(chosen)
+    node = get_edt(board).chosen_node(chosen)
     return node.labels[0] if node is not None and node.labels else None
 
 
@@ -633,7 +633,7 @@ def get_uart_controller_labels(board: str) -> list[str]:
     return _bus_node_labels(board, "uart")
 
 
-def _discover_uart_node_labels(board: str) -> dict[str, str]:
+def uart_node_label_map(board: str) -> dict[str, str]:
     """UART0, UART1, ... mapped to the board's labels: the console first, if it has
     one, then the others by label, enabled ones first. These are not the hardware
     numbers and can shift when a board file enables another UART."""
@@ -646,7 +646,7 @@ def _discover_uart_node_labels(board: str) -> dict[str, str]:
 def resolve_uart_node_label(board: str, hw_uart: str) -> str:
     """The devicetree label of ``hw_uart`` ("UART0", "UART1", ...) on ``board``.
     Runs during code generation, so it raises EsphomeError."""
-    mapping = _discover_uart_node_labels(board)
+    mapping = uart_node_label_map(board)
     if (label := mapping.get(hw_uart)) is None:
         raise EsphomeError(
             f"Board '{board}' has no '{hw_uart}': its devicetree has "
@@ -769,13 +769,13 @@ def normalize_dts_label(value: str) -> str:
 def format_uart_node_label_map(board: str) -> str:
     """Render the same UART label mapping resolve_uart_node_label() resolves
     against, for logging only."""
-    mapping = _discover_uart_node_labels(board)
+    mapping = uart_node_label_map(board)
     return ", ".join(f"{slot}={label}" for slot, label in mapping.items()) or "none"
 
 
 def _labeled_node(board: str, label: str) -> Any:
     """The node that carries devicetree label ``label``, or None."""
-    return _get_edt(board).label2node.get(label)
+    return get_edt(board).label2node.get(label)
 
 
 def _pinctrl_node(board: str, label: str) -> Any:
@@ -877,7 +877,7 @@ def board_has_pm_states(board: str) -> bool:
         board,
         "pm_states",
         lambda: any(
-            "zephyr,power-state" in node.compats for node in _get_edt(board).nodes
+            "zephyr,power-state" in node.compats for node in get_edt(board).nodes
         ),
         lambda row: row.get("pm_states", False),
     )
@@ -891,9 +891,7 @@ def board_has_cpu_freq_pstates(board: str) -> bool:
     return _cached_for_board(
         board,
         "cpu_freq_pstates",
-        lambda: any(
-            node.name == "performance-states" for node in _get_edt(board).nodes
-        ),
+        lambda: any(node.name == "performance-states" for node in get_edt(board).nodes),
         lambda row: row.get("cpu_freq_pstates", False),
     )
 
@@ -1092,7 +1090,7 @@ def get_board_features(board: str) -> list[str]:
 
 def _scan_board_features(board: str) -> list[str]:
     present_compats: set[str] = set()
-    for node in _get_edt(board).nodes:
+    for node in get_edt(board).nodes:
         present_compats.update(node.compats)
     return sorted(
         name
@@ -1114,7 +1112,7 @@ def get_board_yaml_supported(board: str) -> list[str]:
 
 def _lookup_board_yaml_supported(board: str) -> list[str]:
     # The devicetree step writes the board's folders to build_info.yml
-    _get_edt(board)
+    get_edt(board)
     try:
         board_dir = _board_dirs(CORE.relative_build_path(".zephyr_dts") / _BUILD_INFO)[
             0
@@ -1206,7 +1204,7 @@ def get_board_partitions(board: str) -> list[tuple[str, int, int]]:
 
 def _scan_board_partitions(board: str) -> list[tuple[str, int, int]]:
     partitions: list[tuple[str, int, int]] = []
-    for node in _get_edt(board).nodes:
+    for node in get_edt(board).nodes:
         if node.label is None or not node.regs:
             continue
         own_compats = set(node.compats)
@@ -1318,7 +1316,7 @@ def board_row(board: str, variant: "ZephyrVariant") -> dict[str, Any]:
     """The devicetree facts the board table stores for `board` of `variant`, which
     every lookup works its answer out from. A change to them needs the tables
     regenerated with script/generate-zephyr-boards.py."""
-    edt = _get_edt(board)
+    edt = get_edt(board)
     row: dict[str, Any] = {}
 
     def put(key: str, value: Any) -> None:
