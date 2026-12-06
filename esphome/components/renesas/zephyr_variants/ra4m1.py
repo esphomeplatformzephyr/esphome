@@ -94,6 +94,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     },
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat="renesas,ra-sce5-rng",
+    soc_series="ra4m1",
     transports=frozenset(),
     swap_methods=frozenset({"move", "offset"}),
     gpio_port_width=16,

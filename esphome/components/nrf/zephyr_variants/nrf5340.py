@@ -70,6 +70,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat=None,
     transports=frozenset({"wifi"}),
     # wlan0 is the nordic,wlan interface node, not the nRF7002 QSPI device.
     transport_drivers={"wifi": ("WIFI_NRF70", "wlan0")},

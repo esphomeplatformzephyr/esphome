@@ -59,6 +59,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat=None,
+    soc_series="stm32f1x",
     transports=frozenset(),
     # nucleo_f103rb's stock layout has no scratch_partition (unlike stm32f4's
     # nucleo_f401re) -- only "move"/"offset" are supported out of the box.
@@ -121,7 +123,7 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("HWINFO", True)
 
     # No STM32F1 has an RNG
-    zephyr_entropy_to_code(None)
+    zephyr_entropy_to_code(VARIANT.rng_compat)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

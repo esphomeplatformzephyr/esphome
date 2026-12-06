@@ -87,6 +87,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x202000, ((0x0, 0x202000),)),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat="silabs,siwx91x-rng",
+    soc_series="siwg917",
     # Wi-Fi 6 + BLE 5.4 only -- no 802.15.4 radio on this chip.
     transports=frozenset({"wifi", "ble"}),
     # wifi0's DT node (and bt_hci0 for BLE) already default to `status = "okay"` on

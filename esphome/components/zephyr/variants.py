@@ -179,6 +179,9 @@ class ZephyrVariant:
     valid_toolchains: tuple[str, ...] = ("platformio",)
     # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"
     toolchain: str
+    # Compatible of the chip's RNG node that zephyr_entropy_to_code() enables, e.g.
+    # "st,stm32-rng"; None when ESPHome enables none
+    rng_compat: str | None
     # Binary blobs required by this variant: (west_module, allow_regex, sentinel_name).
     # allow_regex filters the module's blob list to the chip-specific subset, though
     # some HALs (e.g. hal_espressif with BLE) need ".*" since Zephyr's CMake verifies
@@ -239,6 +242,9 @@ class ZephyrVariant:
     # expand a bare `board:` name. None = no segment.
     soc: str | None = None
     qualifier: str | None = None
+    # Zephyr's SoC series of a variant without `soc`, from its soc.yml, e.g.
+    # "stm32c5x"; the board table generator finds the variant's boards by it
+    soc_series: str | None = None
     # MCUboot upgrade modes this variant's upstream port actually supports -- checked
     # against ota: platform: esphome's swap_method:. Empty = no real MCUboot/OTA rollback
     # applies (siwx917).

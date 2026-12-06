@@ -72,6 +72,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     },
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat="st,stm32-rng",
     transports=frozenset(),
     # The stock C5 Nucleo layouts have no scratch_partition.
     swap_methods=frozenset({"move", "offset"}),
@@ -81,6 +82,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # The IWDG reaches about 131 s on C5; capped at the schema's 60 s.
     watchdog_max_timeout_ms=60000,
     die_temp_nodes=("die_temp", "adc1", "adc12_common"),
+    soc_series="stm32c5x",
 )
 
 
@@ -114,7 +116,7 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("HWINFO", True)
     _xiao_to_code(config)
 
-    zephyr_entropy_to_code("st,stm32-rng")
+    zephyr_entropy_to_code(VARIANT.rng_compat)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

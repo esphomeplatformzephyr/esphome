@@ -180,6 +180,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat=None,
     # OpenThread included: issue #11's tracked entanglement was specifically about
     # platform: nrf52's NCS-based OpenThread/Zigbee stack coupling -- picking
     # framework: type: zephyr (mainline) sidesteps that entirely, the same OpenThread

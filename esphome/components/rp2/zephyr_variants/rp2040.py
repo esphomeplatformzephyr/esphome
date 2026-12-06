@@ -69,6 +69,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x100),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat=None,
     transports=frozenset({"wifi"}),
     wifi_features={"wpa": (), "wpa3": ()},
     transport_drivers={
@@ -161,7 +162,7 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("REBOOT", True)
     zephyr_add_prj_conf("HWINFO", True)
     # No hardware RNG
-    zephyr_entropy_to_code(None)
+    zephyr_entropy_to_code(VARIANT.rng_compat)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

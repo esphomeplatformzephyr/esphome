@@ -68,6 +68,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat="silabs,gecko-trng",
+    soc_series="efr32mg26",
     # Both confirmed on real BRD2709A hardware (see issue #239): bt_hci_silabs brings
     # up BLE (HCI init + advertising received over the air), and the ieee802154 driver
     # brings up 802.15.4/OpenThread (ot scan received live beacons from other Thread

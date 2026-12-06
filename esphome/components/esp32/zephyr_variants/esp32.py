@@ -83,6 +83,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # Original ESP32 is Xtensa (dual-core PRO_CPU/APP_CPU), unlike H2/C6's RISC-V --
     # a completely separate Zephyr SDK toolchain.
     toolchain="xtensa-espressif_esp32_zephyr-elf",
+    rng_compat="espressif,esp32-trng",
     # See esp32_h2.py's blobs= comment. Sentinel shared with esp32_h2/esp32_c6 (same SDK).
     blobs=("hal_espressif", ".*", ".blobs_hal_espressif_ready"),
     transports=frozenset({"wifi", "ble"}),

@@ -68,6 +68,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat="silabs,gecko-trng",
+    soc_series="efr32bg27",
     # BLE only -- EFR32BG27 is a Blue Gecko part, its radio node (efr32xg27.dtsi) only
     # declares ble-2mbps/ble-coded-phy/ble-cte-tx properties and has no ieee802154 node
     # at all, unlike EFR32MG24. No OpenThread/Zigbee possible on this chip.

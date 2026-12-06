@@ -66,6 +66,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat="silabs,gecko-trng",
+    soc_series="efr32mg24",
     # BLE always available (bt_hci_silabs HCI node enabled upstream). OpenThread also
     # possible via the ieee802154 driver added upstream 2026-02-12 (commit bd89985e6,
     # "drivers: ieee802154: Add support of 802.15.4 for EFR xG24") -- not yet in any

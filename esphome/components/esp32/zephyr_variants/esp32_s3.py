@@ -51,6 +51,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="xtensa-espressif_esp32s3_zephyr-elf",
+    rng_compat="espressif,esp32-trng",
     # See esp32_h2.py's blobs= comment. Sentinel shared with the other esp32-family
     # variants (same SDK).
     blobs=("hal_espressif", ".*", ".blobs_hal_espressif_ready"),

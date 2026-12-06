@@ -43,6 +43,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat="silabs,gecko-trng",
+    soc_series="simg301",
     # The SoC has an ieee802154 node too, but it's untested on this chip.
     transports=frozenset({"ble"}),
     blobs=("hal_silabs", ".*", ".blobs_hal_silabs_ready"),

@@ -93,6 +93,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat=None,
     # Untested on hardware as of 2026-08-04.
     transports=frozenset({"ble", "openthread", "zigbee"}),
     soc="nrf54l15",

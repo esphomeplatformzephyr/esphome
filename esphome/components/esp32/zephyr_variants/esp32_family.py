@@ -60,7 +60,7 @@ def to_code(config: ConfigType) -> None:
     xtensa = variant_value(zephyr_variant(), "cpu_arch") == "xtensa"
     if xtensa:
         zephyr_add_prj_conf("FPU", True)
-    zephyr_entropy_to_code("espressif,esp32-trng")
+    zephyr_entropy_to_code(zephyr_variant().rng_compat)
     # arch_stack_walk() isn't implemented for Xtensa (ESP32, S3); RISC-V
     # (esp32_h2/c6/c5/c3) does implement it and enables ARCH_HAS_STACKWALK
     # unconditionally, so no EXTRA_EXCEPTION_INFO is needed there either.

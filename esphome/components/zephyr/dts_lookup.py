@@ -1,6 +1,6 @@
 """Read a board's devicetree with Zephyr's own devicetree step."""
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Mapping
 import contextlib
 import hashlib
 import importlib
@@ -26,6 +26,8 @@ from .const import (
     KEY_APP_OVERLAY,
     KEY_BOARD_EDT_CACHE,
     KEY_BOARD_LOOKUP_CACHE,
+    KEY_BOARD_ROOT,
+    KEY_SHIELDS,
     KEY_SNIPPETS,
     KEY_ZEPHYR,
 )
@@ -375,11 +377,51 @@ def _get_edt(board: str) -> Any:
 
 def _cached_for_board[T](board: str, name: Hashable, build: Callable[[], T]) -> T:
     """`build()`'s result for `board`, worked out once per board and build; nothing
-    is kept when it raises. `name` tells the lookups apart, with their arguments."""
+    is kept when it raises. `name` tells the lookups apart, with their arguments.
+    The board table's answer for `name`, when it has one, replaces `build()`."""
     cache = CORE.data[KEY_ZEPHYR].setdefault(KEY_BOARD_LOOKUP_CACHE, {})
     if (key := (board, name)) not in cache:
-        cache[key] = build()
+        row = _board_table_row(board)
+        if row is not None and name in (lookups := row["lookups"]):
+            cache[key] = lookups[name]
+        else:
+            cache[key] = build()
     return cache[key]
+
+
+def _board_table_row(board: str) -> Mapping[str, Any] | None:
+    """The row of `board` in the platform's generated table for this build's
+    framework type, <framework_type>_boards.py, made from its devicetree at the
+    table's VERSION; None when the table has no row for the board and variant, or
+    this build uses another version, has no table, or changes the board with
+    board_source:, shields:, snippets: or an app overlay."""
+    from . import zephyr_data, zephyr_manifest, zephyr_variant
+
+    if (variant := zephyr_variant()) is None:
+        return None
+    data = zephyr_data()
+    if (
+        data[KEY_BOARD_ROOT] is not None
+        or data[KEY_SHIELDS]
+        or data[KEY_SNIPPETS]
+        or data[KEY_APP_OVERLAY] is not None
+    ):
+        return None
+    name = (
+        f"esphome.components.{CORE.target_platform}."
+        f"{zephyr_manifest().framework_type}_boards"
+    )
+    try:
+        table = importlib.import_module(name)
+    except ModuleNotFoundError as err:
+        if err.name != name:
+            raise
+        return None
+    if (row := table.BOARDS.get(board)) is None or row["variant"] != variant.name:
+        return None
+    if CORE.framework_version != cv.Version.parse(table.VERSION):
+        return None
+    return row
 
 
 def _natural_key(label: str) -> tuple[list[str | int], str]:
@@ -1065,3 +1107,22 @@ _BUS_LOOKUP: dict[str, Callable[[str], list[str] | None]] = {
     "spi": get_spi_controller_labels,
     "uart": get_uart_controller_labels,
 }
+
+
+def board_table_lookups(board: str, rng_compat: str | None) -> dict[Hashable, Any]:
+    """The answers the board table stores for `board`, by their names in the lookup
+    cache: the lookups a build of a variant with `rng_compat` makes. A change to
+    what they return, or a new lookup here, needs the tables regenerated
+    with script/generate-zephyr-boards.py."""
+    # Cache names as _bus_node_labels() gives them
+    lookups: dict[Hashable, Any] = {
+        "uart_map": _discover_uart_node_labels(board),
+        "watchdog": get_watchdog_node_label(board),
+        ("bus", "spi"): get_spi_controller_labels(board),
+        ("bus", "i2c"): get_i2c_controller_labels(board),
+        ("class", "can"): get_can_controller_labels(board),
+    }
+    # zephyr_entropy_to_code() looks nothing up without a compatible
+    if rng_compat is not None:
+        lookups[("rng", rng_compat)] = get_rng_node_label(board, rng_compat)
+    return lookups

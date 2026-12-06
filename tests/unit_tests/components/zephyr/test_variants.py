@@ -32,6 +32,7 @@ from esphome.components.zephyr.variants import (
     ZephyrModuleTemplate,
     ZephyrVariant,
     ZephyrVariantResolved,
+    qualify_board,
     resolve_variant,
     set_variant_core_data,
 )
@@ -71,7 +72,11 @@ _MANIFEST: ZephyrManifest = ZephyrManifest(
 _FAMILY_MODULE: ModuleType = ModuleType("chipfam_family")
 _FAMILY_MODULE.FAMILY = "chipfam"
 _VARIANT: ZephyrVariant = ZephyrVariant(
-    name="chip1", family_module=_FAMILY_MODULE, manifest=_MANIFEST, toolchain="tc"
+    name="chip1",
+    family_module=_FAMILY_MODULE,
+    manifest=_MANIFEST,
+    toolchain="tc",
+    rng_compat="r",
 )
 _VENDOR_MANIFEST: ZephyrManifest = ZephyrManifest(
     framework_type="vendor",
@@ -90,6 +95,7 @@ _ALT_VARIANT: ZephyrVariant = ZephyrVariant(
     manifest=_MANIFEST,
     alt_manifests=(_VENDOR_MANIFEST,),
     toolchain="tc",
+    rng_compat="r",
 )
 
 _ZEPHYR_PLATFORMS: tuple[str, ...] = (
@@ -171,7 +177,9 @@ def test_release_meets_a_prerelease_minimum() -> None:
     manifest = replace(
         _MANIFEST, default_version="4.5.0", min_version=cv.Version(4, 5, 0, "rc2")
     )
-    variant = ZephyrVariant(name="chip1", manifest=manifest, toolchain="tc")
+    variant = ZephyrVariant(
+        name="chip1", manifest=manifest, toolchain="tc", rng_compat="r"
+    )
     for version in ("4.5.0", "4.5.0-rc10"):
         resolve_variant(variant, _config(version), "chip1 support")
 
@@ -194,6 +202,24 @@ def test_version_and_source_together_are_rejected() -> None:
     config[CONF_FRAMEWORK][CONF_SOURCE] = {CONF_TYPE: "local", "path": "/dummy"}
     with pytest.raises(cv.Invalid, match="mutually exclusive"):
         resolve_variant(_VARIANT, config, "chip1 support")
+
+
+@pytest.mark.parametrize(
+    ("soc", "qualifier", "board", "expected"),
+    [
+        ("nrf5340", "cpuapp", "nrf5340dk", "nrf5340dk/nrf5340/cpuapp"),
+        ("esp32c3", None, "esp32c3_devkitm", "esp32c3_devkitm/esp32c3"),
+        # Already a full target
+        ("nrf5340", "cpuapp", "nrf5340dk/nrf5340/cpunet", "nrf5340dk/nrf5340/cpunet"),
+        # A variant of several SoCs
+        (None, None, "nucleo_c5a3zg", "nucleo_c5a3zg"),
+    ],
+)
+def test_qualify_board(
+    soc: str | None, qualifier: str | None, board: str, expected: str
+) -> None:
+    variant = replace(_VARIANT, soc=soc, qualifier=qualifier)
+    assert qualify_board(variant, board) == expected
 
 
 @pytest.mark.parametrize(

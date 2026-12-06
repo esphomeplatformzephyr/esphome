@@ -50,6 +50,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat="nxp,els-trng",
+    soc="mcxn236",
     transports=frozenset(),
     # MCUboot's frdm_mcxn236.conf is upgrade-only; NXP says swap modes don't work here.
     swap_methods=frozenset(),
@@ -106,7 +108,7 @@ def to_code(config: ConfigType) -> None:
         zephyr_add_prj_conf("WDT_MCUX_WWDT_WARNING_INTERRUPT_CFG", 1023)
 
     # Older SoC dtsi files have no TRNG node
-    zephyr_entropy_to_code("nxp,els-trng")
+    zephyr_entropy_to_code(VARIANT.rng_compat)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

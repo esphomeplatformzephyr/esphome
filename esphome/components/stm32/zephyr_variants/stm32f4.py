@@ -57,6 +57,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="arm-zephyr-eabi",
+    rng_compat="st,stm32-rng",
+    soc_series="stm32f4x",
     transports=frozenset(),
     # nucleo_f401re's stock layout ships its own scratch_partition, so "scratch" is
     # included (unlike stm32l4, whose board has no MCUboot partitions at all).
@@ -117,7 +119,7 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("HWINFO", True)
 
     # F401 and F411 have no RNG; the larger members do
-    zephyr_entropy_to_code("st,stm32-rng")
+    zephyr_entropy_to_code(VARIANT.rng_compat)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

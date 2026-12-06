@@ -47,6 +47,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="riscv64-zephyr-elf",
+    rng_compat="espressif,esp32-trng",
     # Zephyr's hal_espressif blob check verifies the HAL's entire manifest once BLE is
     # enabled, not just this chip's -- a chip-specific regex fails the same way, so fetch
     # everything. Sentinel shared with esp32_c6 (same SDK) so it only runs once.

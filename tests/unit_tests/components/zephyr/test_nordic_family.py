@@ -11,7 +11,7 @@ from esphome.components.nrf52.framework import wanted_west_projects
 from esphome.components.zephyr import zephyr_data
 from esphome.components.zephyr.const import KEY_PRJ_CONF, KEY_ZEPHYR
 import esphome.config_validation as cv
-from esphome.const import KEY_CORE, KEY_FRAMEWORK_VERSION
+from esphome.const import KEY_CORE, KEY_FRAMEWORK_VERSION, KEY_TARGET_PLATFORM
 from esphome.core import CORE, EsphomeError
 from tests.unit_tests.components.zephyr.zephyr_state import (
     empty_zephyr_data,
@@ -29,6 +29,7 @@ _WARNING = "insecure software one is used"
 
 def _run(framework_type: str, config: dict) -> None:
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data("NRF5340", framework_type=framework_type)
+    CORE.data.setdefault(KEY_CORE, {})[KEY_TARGET_PLATFORM] = "nrf"
     CORE.config = config
     nordic_family.to_code({"framework": {"log_level": "ERROR"}})
 

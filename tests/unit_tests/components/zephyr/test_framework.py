@@ -977,6 +977,7 @@ def test_workspace_is_installed_before_the_variants_toolchain(
         family_module=family,
         manifest=ZEPHYR_MAINLINE,
         toolchain=TOOLCHAIN,
+        rng_compat="st,stm32-rng",
     )
     CORE.data[KEY_CORE] = {}
     set_variant_core_data(

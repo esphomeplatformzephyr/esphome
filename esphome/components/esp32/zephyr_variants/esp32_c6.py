@@ -44,6 +44,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     boot=BootLayout(0x0),
     valid_toolchains=(Toolchain.ZEPHYR,),
     toolchain="riscv64-zephyr-elf",
+    rng_compat="espressif,esp32-trng",
     # See esp32_h2.py's blobs= comment. Sentinel shared with esp32_h2 (same SDK).
     blobs=("hal_espressif", ".*", ".blobs_hal_espressif_ready"),
     transports=frozenset({"wifi", "ble", "openthread"}),
