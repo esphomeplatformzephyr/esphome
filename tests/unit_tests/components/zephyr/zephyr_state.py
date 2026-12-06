@@ -18,6 +18,7 @@ from esphome.components.zephyr import ZephyrData, dts_lookup
 from esphome.components.zephyr.const import (
     KEY_VARIANT_MODULE,
     KEY_VARIANT_RESOLVED,
+    KEY_WATCHDOG_TIMEOUT_MS,
     KEY_ZEPHYR,
 )
 from esphome.components.zephyr.variants import (
@@ -91,6 +92,7 @@ def empty_zephyr_data(
     data: dict[str, Any] = dict(CORE.data.pop(KEY_ZEPHYR))
     # Set by the platform's schema, not set_variant_core_data
     data[KEY_VARIANT_MODULE] = VARIANT_MODULES[name]
+    data[KEY_WATCHDOG_TIMEOUT_MS] = 10000
     CORE.data[KEY_CORE] = previous_core
     if previous is not None:
         CORE.data[KEY_ZEPHYR] = previous
@@ -108,3 +110,73 @@ def use_empty_devicetree(monkeypatch: pytest.MonkeyPatch) -> None:
         nodes=[], chosen_nodes={}, label2node={}, chosen_node=lambda name: None
     )
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+
+
+class FakeReg:
+    def __init__(self, addr: int, size: int) -> None:
+        self.addr = addr
+        self.size = size
+
+
+class FakeProp:
+    def __init__(self, val: object) -> None:
+        self.val = val
+
+
+class FakeNode:
+    """A devicetree node with what dts_lookup reads."""
+
+    def __init__(
+        self,
+        labels: list[str] | None = None,
+        buses: list[str] | None = None,
+        status: str = "okay",
+        path: str = "/soc/serial@40004400",
+        compats: list[str] | None = None,
+        aliases: list[str] | None = None,
+        binding_path: str | None = None,
+        *,
+        classes: list[str] | None = None,
+        label: str | None = None,
+        regs: list[FakeReg] | None = None,
+        parent: FakeNode | None = None,
+        pinctrls: list[object] | None = None,
+        children: dict[str, FakeNode] | None = None,
+        props: dict[str, object] | None = None,
+    ) -> None:
+        self.labels = labels or []
+        self.buses = buses or []
+        self.status = status
+        self.path = path
+        self.compats = compats or []
+        self.aliases = aliases or []
+        self.binding_path = binding_path
+        self.classes = classes or []
+        self.label = label
+        self.regs = regs or []
+        self.parent = parent
+        self.pinctrls = pinctrls or []
+        self.children = children or {}
+        self.props = props or {}
+
+
+class FakeEdt:
+    """A board's parsed devicetree with just the given nodes."""
+
+    def __init__(
+        self,
+        nodes: list[FakeNode],
+        chosen_nodes: dict[str, FakeNode] | None = None,
+    ) -> None:
+        self._nodes = nodes
+        self.chosen_nodes = chosen_nodes or {}
+        self.label2node = {label: node for node in nodes for label in node.labels}
+        self.scans = 0
+
+    @property
+    def nodes(self) -> list[FakeNode]:
+        self.scans += 1
+        return self._nodes
+
+    def chosen_node(self, name: str) -> FakeNode | None:
+        return self.chosen_nodes.get(name)

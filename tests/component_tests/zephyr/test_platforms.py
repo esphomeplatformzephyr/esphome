@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from esphome.components import logger
-from esphome.components.zephyr import zephyr_data
+from esphome.components.zephyr import dts_lookup, zephyr_data
 from esphome.components.zephyr.const import KEY_OVERLAY, KEY_PRJ_CONF
 from esphome.config import read_config
 import esphome.config_validation as cv
@@ -24,8 +24,16 @@ from esphome.const import (
     PLATFORM_STM32,
 )
 from esphome.core import CORE
+from tests.unit_tests.components.zephyr.zephyr_state import FakeEdt, FakeNode
 
 CONFIG_DIR = Path(__file__).parent / "config"
+
+
+@pytest.fixture
+def one_uart_board(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every board has one UART and one GPIO controller, so no build runs CMake."""
+    edt = FakeEdt([FakeNode(["uart0"], ["uart"]), FakeNode(["gpio0"])])
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
 
 
 @pytest.mark.parametrize(
@@ -40,6 +48,7 @@ CONFIG_DIR = Path(__file__).parent / "config"
         PLATFORM_STM32,
     ],
 )
+@pytest.mark.usefixtures("one_uart_board")
 def test_platform_generates_zephyr_build(
     generate_main: Callable[[str | Path], str], platform: str
 ) -> None:
@@ -121,6 +130,7 @@ def test_split_default_keys(platform: str, variant: str, expected: list[str]) ->
         ("nrf.yaml", None, False, False, None),
     ],
 )
+@pytest.mark.usefixtures("one_uart_board")
 def test_nrf52_regulators(
     generate_main: Callable[[str | Path], str],
     fixture: str,

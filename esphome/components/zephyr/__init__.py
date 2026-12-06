@@ -93,6 +93,7 @@ from .const import (
     KEY_USER,
     KEY_VARIANT_MODULE,
     KEY_VARIANT_RESOLVED,
+    KEY_WATCHDOG_TIMEOUT_MS,
     KEY_ZEPHYR,
     zephyr_ns,
 )
@@ -231,6 +232,8 @@ class ZephyrData(TypedDict):
     board_edt_cache: NotRequired[dict[str, object]]
     # (board, lookup) -> what dts_lookup read from that devicetree
     board_lookup_cache: NotRequired[dict[tuple[str, Hashable], object]]
+    # watchdog_timeout in ms after the variant's limits; 0 = off
+    watchdog_timeout_ms: NotRequired[int]
     # None = use zephyr/requirements.txt's pinned version
     west_version: NotRequired[str | None]
     # None = use zephyr/requirements.txt's pinned version
@@ -781,6 +784,14 @@ def _variant_resolved() -> "ZephyrVariantResolved | None":
     """The active variant with the manifest and version its `framework:` block resolved
     to; None as for zephyr_variant_name()."""
     return _get_data().get(KEY_VARIANT_RESOLVED)
+
+
+def zephyr_watchdog_timeout_ms() -> int:
+    """Return the watchdog timeout the firmware arms, in ms; 0 when off.
+
+    Recorded while the platform config is validated, so final validation and code generation can use it.
+    """
+    return zephyr_data()[KEY_WATCHDOG_TIMEOUT_MS]
 
 
 def zephyr_variant() -> "ZephyrVariant | None":
@@ -1784,6 +1795,9 @@ def zephyr_config_schema(
     )
     config = variant_module.config_schema(config)
     zephyr_data()[KEY_VARIANT_MODULE] = variant_module
+    zephyr_data()[KEY_WATCHDOG_TIMEOUT_MS] = int(
+        config[CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    )
     framework = config[CONF_FRAMEWORK]
     if (
         framework[CONF_SINGLE_SLOT]
