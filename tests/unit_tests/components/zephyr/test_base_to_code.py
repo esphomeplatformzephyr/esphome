@@ -1,5 +1,7 @@
 """The shared zephyr_to_code sets only what every Zephyr chip can take."""
 
+from unittest.mock import patch
+
 from esphome.components.zephyr import zephyr_data, zephyr_set_core_data, zephyr_to_code
 from esphome.components.zephyr.const import (
     BOOTLOADER_MCUBOOT,
@@ -15,7 +17,8 @@ def test_shared_base_leaves_fpu_and_entropy_to_the_platform() -> None:
     CORE.config = {}
     zephyr_set_core_data({CONF_BOARD: "xiao_ble", KEY_BOOTLOADER: BOOTLOADER_MCUBOOT})
 
-    zephyr_to_code({})
+    with patch.object(CORE, "add_job"):
+        zephyr_to_code({})
 
     prj_conf = zephyr_data()[KEY_PRJ_CONF][""]
     assert "CONFIG_FPU" not in prj_conf
