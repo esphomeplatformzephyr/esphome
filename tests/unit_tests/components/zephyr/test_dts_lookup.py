@@ -104,6 +104,8 @@ class _Step:
         self.edt: Any = {"nodes": 1}
         self.result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         self.raises: Exception | None = None
+        # Zephyr before 4.5 (NCS 3.4, silabs) writes no dts_bindings_used.txt
+        self.writes_bindings = True
         self.monkeypatch = monkeypatch
         # The step's inputs, older than any run; a space, "#" or "$" in a path is
         # escaped in zephyr.dts.d
@@ -180,7 +182,8 @@ class _Step:
                 [str(self.empty_c), dts, dtsi, *extra, *self.relative_sources]
             )
             (out / "zephyr.dts.d").write_text(f"empty_file.o: {deps}\n")
-            (out / "dts_bindings_used.txt").write_text(f"{self.binding}\n")
+            if self.writes_bindings:
+                (out / "dts_bindings_used.txt").write_text(f"{self.binding}\n")
             # CMake-style paths, as Zephyr writes them
             paths = "".join(f"\n     - '{d.as_posix()}'" for d in self.board_dirs)
             (out.parent / "build_info.yml").write_text(
@@ -649,7 +652,7 @@ def _edit_args(**changes: Any) -> None:
         ),
         (
             lambda s: (_out_dir() / "dts_bindings_used.txt").unlink(),
-            "the last run's output is incomplete: .*dts_bindings_used.txt",
+            "input files added or gone: .*st,stm32-uart.yaml$",
         ),
         (
             lambda s: _build_info().unlink(),
@@ -716,6 +719,26 @@ def test_get_edt_reruns_for_another_board(step: _Step) -> None:
         f"-DBOARD={BOARD}",
         "-DBOARD=nucleo_c562re",
     ]
+
+
+def test_get_edt_reuses_a_run_without_the_bindings_list(
+    step: _Step, caplog: pytest.LogCaptureFixture
+) -> None:
+    step.writes_bindings = False
+    _get_edt(BOARD)
+    _second_build()
+    assert len(step.calls) == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_get_edt_drops_the_bindings_list_of_an_earlier_run(step: _Step) -> None:
+    """A run on an SDK that writes none doesn't take the list an earlier one left."""
+    _get_edt(BOARD)
+    step.writes_bindings = False
+    _second_build("nucleo_c562re")
+    assert str(step.binding) not in _args_file().read_text()
+    _second_build("nucleo_c562re")
+    assert len(step.calls) == 2
 
 
 @pytest.mark.parametrize(

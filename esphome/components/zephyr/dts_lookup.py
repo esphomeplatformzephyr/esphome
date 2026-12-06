@@ -200,6 +200,8 @@ def _reuse_or_build_edt(board: str) -> Any:
         # A run that doesn't finish must leave nothing to reuse or read
         args_file.unlink(missing_ok=True)
         edt_pickle.unlink(missing_ok=True)
+        # Zephyr before 4.5 doesn't write it, so a list from another SDK's run would stay
+        (out_dir / _BINDINGS_USED).unlink(missing_ok=True)
         app_dir.mkdir(parents=True, exist_ok=True)
         # Zephyr's configuration_files.cmake stops without one
         (app_dir / "prj.conf").touch()
@@ -282,7 +284,12 @@ def _input_files(out_dir: Path, app_dir: Path) -> list[Path]:
     target, *sources = re.split(r"(?<!\\)\s+", deps.replace("\\\n", " ").strip())
     if not target.endswith(":") or not sources:
         raise ValueError(f"{_DTS_DEPS} lists no sources")
-    bindings = (out_dir / _BINDINGS_USED).read_text(encoding="utf-8").splitlines()
+    try:
+        bindings = (out_dir / _BINDINGS_USED).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        # Zephyr before 4.5 (NCS 3.4, silabs) doesn't list them; they change only
+        # with the SDK, which is part of the run's arguments
+        bindings = []
     board_dirs = _board_dirs(out_dir.parent / _BUILD_INFO)
     # Zephyr only reads the main folder's, and only when they exist
     board_cmake = [
