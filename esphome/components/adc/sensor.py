@@ -241,26 +241,13 @@ def _silabs_iadc_token_for(bus: int, parity: str) -> str:
     data = _get_data()
     if not data.silabs_iadc_board_seeded:
         data.silabs_iadc_board_seeded = True
-        from esphome.components.zephyr import (  # noqa: PLC0415
-            get_pinctrl_group_property,
-            get_pinctrl_states,
-        )
+        from esphome.components.zephyr import get_silabs_adc0_analog_buses  # noqa: PLC0415
 
-        board = zephyr_data()[KEY_BOARD]
-        states = get_pinctrl_states(board, "adc0") or []
-        for label, groups in states:
-            for group in groups:
-                existing = (
-                    get_pinctrl_group_property(board, label, group, "silabs,analog-bus")
-                    or []
-                )
-                for raw in existing:
-                    token = hex(raw)
-                    data.silabs_iadc_roles.setdefault(
-                        _silabs_analog_bus_role(raw), token
-                    )
-                    if token not in data.silabs_iadc_analog_buses:
-                        data.silabs_iadc_analog_buses.append(token)
+        for raw in get_silabs_adc0_analog_buses(zephyr_data()[KEY_BOARD]):
+            token = hex(raw)
+            data.silabs_iadc_roles.setdefault(_silabs_analog_bus_role(raw), token)
+            if token not in data.silabs_iadc_analog_buses:
+                data.silabs_iadc_analog_buses.append(token)
     role = (bus, parity)
     if (token := data.silabs_iadc_roles.get(role)) is None:
         token = _silabs_analog_bus_macro(bus, parity)

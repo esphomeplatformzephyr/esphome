@@ -39,7 +39,7 @@ from esphome.components.zephyr.dts_lookup import (
     _format_size,
     _get_edt,
     _load_edtlib,
-    dts_node_enabled,
+    clock_enabled,
     get_board_partitions,
     get_board_yaml_supported,
     get_can_controller_labels,
@@ -82,6 +82,13 @@ from tests.unit_tests.components.zephyr.zephyr_state import (
 )
 
 BOARD = "xiao_stm32c5"
+
+
+@pytest.fixture(autouse=True)
+def _no_variant() -> None:
+    """Zephyr data with no variant, so no board table row; a test may replace it."""
+    CORE.data[KEY_ZEPHYR] = {}
+
 
 TOOLCHAIN = "arm-zephyr-eabi"
 
@@ -877,7 +884,7 @@ def test_cached_for_board_builds_once_per_board_and_name() -> None:
             built.append((board, name))
             return value
 
-        return _cached_for_board(board, name, build)
+        return _cached_for_board(board, name, build, None)
 
     for _ in range(2):
         assert lookup(BOARD, "a", [1]) == [1]
@@ -901,7 +908,7 @@ def test_cached_for_board_keeps_nothing_when_build_raises() -> None:
         raise EsphomeError("no devicetree")
 
     with pytest.raises(EsphomeError, match="no devicetree"):
-        _cached_for_board(BOARD, "a", build)
+        _cached_for_board(BOARD, "a", build, None)
     assert CORE.data[KEY_ZEPHYR][KEY_BOARD_LOOKUP_CACHE] == {}
 
 
@@ -1394,7 +1401,7 @@ def test_get_board_yaml_supported_end_to_end(
     assert get_board_yaml_supported("esp32h2_devkitm/esp32h2") == ["adc", "i2c", "uart"]
 
 
-def test_get_board_yaml_supported_returns_none_for_malformed_yaml(
+def test_get_board_yaml_supported_is_empty_for_malformed_yaml(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1402,10 +1409,10 @@ def test_get_board_yaml_supported_returns_none_for_malformed_yaml(
     boards.mkdir(parents=True)
     (boards / "esp32h2_devkitm.yaml").write_text("not: valid: yaml: at: all:")
     _board_folder(tmp_path, monkeypatch, boards)
-    assert get_board_yaml_supported("esp32h2_devkitm/esp32h2") is None
+    assert get_board_yaml_supported("esp32h2_devkitm/esp32h2") == []
 
 
-def test_get_board_yaml_supported_returns_none_missing_supported_key(
+def test_get_board_yaml_supported_is_empty_without_a_supported_key(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1525,7 +1532,7 @@ def test_dts_node_enabled_follows_status(
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [FakeNode(labels=["clk48"], status=status)]
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
-    assert dts_node_enabled("some_board", "clk48") is expected
+    assert clock_enabled("some_board", "clk48") is expected
 
 
 def test_dts_node_enabled_false_for_unknown_label(
@@ -1534,12 +1541,13 @@ def test_dts_node_enabled_false_for_unknown_label(
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [FakeNode(labels=["usb"])]
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
-    assert dts_node_enabled("some_board", "clk48") is False
+    assert clock_enabled("some_board", "clk48") is False
 
 
 class _FakePinCtrl:
-    def __init__(self, conf_nodes: list[FakeNode]) -> None:
+    def __init__(self, conf_nodes: list[FakeNode], name: str | None = None) -> None:
         self.conf_nodes = conf_nodes
+        self.name = name
 
 
 def test_get_pinctrl_states_reads_real_conf_node_label_and_single_group(
@@ -2069,11 +2077,13 @@ _NCS: ZephyrManifest = ZephyrManifest(
 _ROW: dict[str, object] = {
     "name": "Nucleo",
     "variant": "STM32C5",
-    "lookups": {
-        "uart_map": {"UART0": "usart2", "UART1": "lpuart1"},
-        "watchdog": ("iwdg", True),
-        ("rng", "st,stm32-rng"): "rng",
-    },
+    "console": "usart2",
+    "uart": [
+        {"name": "lpuart1", "enabled": True},
+        {"name": "usart2", "enabled": True},
+    ],
+    "watchdog": [{"name": "iwdg", "enabled": True, "watchdog0": True}],
+    "rng": [{"name": "rng", "enabled": False}],
 }
 
 
@@ -2228,15 +2238,163 @@ def test_lookups_read_the_devicetree_of_a_changed_board(
     assert _lookups(BOARD) == ("rng2", ("wwdg", False), ["usart1", "usart3"])
 
 
-def test_board_table_lookups_without_an_rng_compat(
-    board_table: Callable[..., FakeEdt],
-) -> None:
-    """A variant whose RNG zephyr_entropy_to_code() never looks up stores none."""
-    board_table()
-    assert set(dts_lookup.board_table_lookups(BOARD, None)) == {
-        "uart_map",
-        "watchdog",
-        ("bus", "spi"),
-        ("bus", "i2c"),
-        ("class", "can"),
+def _round_trip_devicetree() -> FakeEdt:
+    """A devicetree with a node for every key of the board table."""
+    pinctrl_node = FakeNode(["pinctrl"])
+    group = FakeNode(props={"pinmux": FakeProp([7, 9])})
+    uart0_default = FakeNode(["uart0_default"], children={"group1": group})
+    uart0_sleep = FakeNode(["uart0_sleep"], children={"group1": group})
+    sci0 = FakeNode(
+        ["sci0"],
+        pinctrls=[
+            _FakePinCtrl([uart0_default], "default"),
+            _FakePinCtrl([uart0_sleep], "sleep"),
+        ],
+    )
+    adc_group = FakeNode(
+        props={"pinmux": FakeProp([1]), "silabs,analog-bus": FakeProp([0x80005100])}
+    )
+    adc0_default = FakeNode(["adc0_default"], children={"group0": adc_group})
+    console = FakeNode(["uart0"], ["uart"], parent=sci0)
+    entropy = FakeNode(["trng"], compats=["st,stm32-rng"], status="disabled")
+    parent = FakeNode(compats=["fixed-partitions"])
+    nodes = [
+        pinctrl_node,
+        uart0_default,
+        uart0_sleep,
+        sci0,
+        adc0_default,
+        console,
+        FakeNode(["uart1"], ["uart"], "disabled"),
+        # A state of one node per pin, such as m5stack_core2's UART
+        FakeNode(
+            ["spi1"],
+            ["spi"],
+            pinctrls=[_FakePinCtrl([uart0_default, uart0_sleep], "default")],
+        ),
+        FakeNode(["i2c1"], ["i2c"], "disabled"),
+        FakeNode(["can1"], classes=["can"]),
+        FakeNode(["iwdg"], aliases=["watchdog0"], status="disabled"),
+        FakeNode(["wwdg"], binding_path=_WDT_BINDING),
+        FakeNode(["gpioa"], props={"gpio-controller": FakeProp(True)}),
+        FakeNode(
+            ["gpiob"],
+            props={"gpio-controller": FakeProp(True), "ngpios": FakeProp(6)},
+        ),
+        FakeNode(["clk48"], binding_path="/zephyr/dts/bindings/clock/fixed-clock.yaml"),
+        FakeNode(["nfct"], compats=["nordic,nrf-nfct"]),
+        FakeNode(["uicr"], compats=["nordic,nrf-uicr"]),
+        FakeNode(["rtt0"], compats=["segger,rtt-uart"], status="disabled"),
+        FakeNode(["cdc_acm_uart0"], compats=["zephyr,cdc-acm-uart"]),
+        entropy,
+        FakeNode(["adc0"], pinctrls=[_FakePinCtrl([adc0_default], "default")]),
+        FakeNode(compats=["zephyr,power-state"]),
+        FakeNode(name="performance-states"),
+        FakeNode(compats=["nordic,nrf-radio"]),
+        FakeNode(label="mcuboot", regs=[FakeReg(0x0, 0x10000)], parent=parent),
+    ]
+    return FakeEdt(nodes, {"zephyr,console": console, "zephyr,entropy": entropy})
+
+
+def _every_lookup(board: str) -> dict[str, object]:
+    # Each lookup with the labels its callers ask about
+    asked = {
+        "has_pinctrl": (has_pinctrl_configured, ["uart0", "uart1", "spi1", "adc0"]),
+        "states": (get_pinctrl_states, ["uart0", "uart1", "spi1", "adc0"]),
+        "state_names": (
+            dts_lookup.get_pinctrl_state_names,
+            ["uart0", "uart1", "spi1", "adc0"],
+        ),
+        "gpio": (dts_lookup.get_gpio_port_size, ["gpioa", "gpiob", "gpioc"]),
+        "clock": (clock_enabled, ["clk48", "clk_hse"]),
+        "rtt": (dts_lookup.rtt_node_exists, ["rtt0", "rtt1"]),
     }
+    return {
+        "rng": get_rng_node_label(board, "st,stm32-rng"),
+        "watchdog": get_watchdog_node_label(board),
+        "console": get_console_uart_label(board),
+        "uart_map": dts_lookup._discover_uart_node_labels(board),
+        "spi": get_spi_controller_labels(board),
+        "i2c": dts_lookup.get_i2c_controller_labels(board),
+        "can": get_can_controller_labels(board),
+        "cdc_acm": dts_lookup.get_existing_cdc_acm_uart_label(board),
+        "nfct": dts_lookup.get_nfct_pins_node_label(board),
+        "pm_states": dts_lookup.board_has_pm_states(board),
+        "cpu_freq_pstates": dts_lookup.board_has_cpu_freq_pstates(board),
+        "supported": get_board_yaml_supported(board),
+        "features": dts_lookup.get_board_features(board),
+        "partitions": get_board_partitions(board),
+        "adc0": dts_lookup.get_silabs_adc0_analog_buses(board),
+        **{
+            f"{name} {label}": lookup(board, label)
+            for name, (lookup, labels) in asked.items()
+            for label in labels
+        },
+        **{
+            f"group {node}": get_pinctrl_group_property(board, node, "group1", "pinmux")
+            for node in ("uart0_default", "uart0_sleep", "uart9_default")
+        },
+    }
+
+
+def test_board_row_answers_every_lookup_as_the_devicetree_does(
+    board_edt: Callable[..., FakeEdt], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    board_edt(_round_trip_devicetree().nodes, _round_trip_devicetree().chosen_nodes)
+    variant = ZephyrVariant(
+        name="STM32C5",
+        manifest=ZEPHYR_MAINLINE,
+        toolchain=TOOLCHAIN,
+        rng_compat="st,stm32-rng",
+        family_module=SimpleNamespace(PROPERTY_NAME="pinmux"),
+        swap_methods=frozenset({"move"}),
+    )
+    monkeypatch.setattr(zephyr, "zephyr_variant", lambda: variant)
+    monkeypatch.setattr(
+        dts_lookup, "_lookup_board_yaml_supported", lambda board: ["uart"]
+    )
+    monkeypatch.setattr(dts_lookup, "_board_table_row", lambda board: None)
+    from_devicetree = _every_lookup(BOARD)
+    row = dts_lookup.board_row(BOARD, variant)
+
+    def no_devicetree(board: str) -> None:
+        raise AssertionError(f"read the devicetree of {board}")
+
+    CORE.data[KEY_ZEPHYR] = {}
+    monkeypatch.setattr(dts_lookup, "_get_edt", no_devicetree)
+    monkeypatch.setattr(dts_lookup, "_board_table_row", lambda board: row)
+    assert _every_lookup(BOARD) == from_devicetree
+    # Every key of the shape has something to say here
+    assert set(row) == {
+        "console", "entropy", "uart", "spi", "i2c", "can", "watchdog", "gpio",
+        "nfct", "rng", "clocks", "uicr", "rtt", "cdc_acm", "pinctrl",
+        "pinctrl_states", "adc0_analog_bus", "pm_states", "cpu_freq_pstates",
+        "supported", "features", "partitions",
+    }  # fmt: skip
+
+
+def test_board_row_rejects_a_pinctrl_state_it_cannot_name(
+    board_edt: Callable[..., FakeEdt],
+) -> None:
+    state = FakeNode(["spi1_default"])
+    board_edt([state, FakeNode(["spi1"], pinctrls=[_FakePinCtrl([state])])])
+    variant = ZephyrVariant(
+        name="ESP32C3",
+        manifest=ZEPHYR_MAINLINE,
+        toolchain=TOOLCHAIN,
+        rng_compat=None,
+        family_module=SimpleNamespace(PROPERTY_NAME="pinmux"),
+    )
+    with pytest.raises(EsphomeError, match="pinctrl-0 of .* needs a name"):
+        dts_lookup.board_row(BOARD, variant)
+
+
+def test_board_row_rejects_a_watchdog0_alias_without_a_label(
+    board_edt: Callable[..., FakeEdt],
+) -> None:
+    board_edt([FakeNode(aliases=["watchdog0"], path="/soc/watchdog@0")])
+    variant = ZephyrVariant(
+        name="STM32C5", manifest=ZEPHYR_MAINLINE, toolchain=TOOLCHAIN, rng_compat=None
+    )
+    with pytest.raises(EsphomeError, match="watchdog0 alias names /soc/watchdog@0"):
+        dts_lookup.board_row(BOARD, variant)

@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -30,6 +30,7 @@ from .const import (
     KEY_SHIELDS,
     KEY_SNIPPETS,
     KEY_ZEPHYR,
+    SEGGER_RTT_UART,
 )
 from .framework import (
     build_workspace,
@@ -37,6 +38,9 @@ from .framework import (
     get_build_paths,
     install_toolchain,
 )
+
+if TYPE_CHECKING:
+    from .variants import ZephyrVariant
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -382,15 +386,20 @@ def _get_edt(board: str) -> Any:
     return cache[board]
 
 
-def _cached_for_board[T](board: str, name: Hashable, build: Callable[[], T]) -> T:
-    """`build()`'s result for `board`, worked out once per board and build; nothing
+def _cached_for_board[T](
+    board: str,
+    name: Hashable,
+    build: Callable[[], T],
+    from_row: Callable[[Mapping[str, Any]], T] | None,
+) -> T:
+    """A lookup's answer for `board`, worked out once per board and build; nothing
     is kept when it raises. `name` tells the lookups apart, with their arguments.
-    The board table's answer for `name`, when it has one, replaces `build()`."""
+    `from_row` works it out from the board table's row when the build can use one,
+    else `build()` from the devicetree; None when the table can't answer it."""
     cache = CORE.data[KEY_ZEPHYR].setdefault(KEY_BOARD_LOOKUP_CACHE, {})
     if (key := (board, name)) not in cache:
-        row = _board_table_row(board)
-        if row is not None and name in (lookups := row["lookups"]):
-            cache[key] = lookups[name]
+        if from_row is not None and (row := _board_table_row(board)) is not None:
+            cache[key] = from_row(row)
         else:
             cache[key] = build()
     return cache[key]
@@ -446,6 +455,7 @@ def _bus_node_labels(board: str, bus: str, *, by_class: bool = False) -> list[st
         board,
         ("class" if by_class else "bus", bus),
         lambda: _scan_bus_node_labels(board, bus, by_class),
+        lambda row: [node["name"] for node in row.get(bus, [])],
     )
 
 
@@ -501,22 +511,49 @@ def _find_node_label_by_compat(
                 return node.labels[0]
         return None
 
+    def from_row(row: Mapping[str, Any]) -> str | None:
+        for node in row.get(_COMPAT_KEYS[compat], []):
+            if node.get("compat", compat) == compat and (
+                node["enabled"] or not enabled_only
+            ):
+                return node["name"]
+        return None
+
     name = ("compat", compat, "okay") if enabled_only else ("compat", compat)
-    return _cached_for_board(board, name, build)
+    return _cached_for_board(
+        board, name, build, from_row if compat in _COMPAT_KEYS else None
+    )
+
+
+# The board table's key for the nodes of each compatible it lists
+_COMPAT_KEYS = {
+    "zephyr,cdc-acm-uart": "cdc_acm",
+    "nordic,nrf-nfct": "nfct",
+    "nordic,nrf-nfct-v2": "nfct",
+    "nordic,nrf-uicr": "uicr",
+}
 
 
 def get_rng_node_label(board: str, compat: str) -> str | None:
     """The label of the board's RNG: the node its ``zephyr,entropy`` chosen names,
     else the first ``compat`` node; SoC files may ship it disabled. None when neither
     has a label. Read once per board and ``compat``."""
+    from . import zephyr_variant
 
     def build() -> str | None:
-        node = _get_edt(board).chosen_node("zephyr,entropy")
-        if node is not None and node.labels:
-            return node.labels[0]
+        if (label := _chosen_label(board, "zephyr,entropy")) is not None:
+            return label
         return _find_node_label_by_compat(board, compat)
 
-    return _cached_for_board(board, ("rng", compat), build)
+    def from_row(row: Mapping[str, Any]) -> str | None:
+        if (entropy := row.get("entropy")) is not None:
+            return entropy
+        # The table lists the nodes of the variant's own compatible only
+        if compat != zephyr_variant().rng_compat:
+            return build()
+        return next((node["name"] for node in row.get("rng", [])), None)
+
+    return _cached_for_board(board, ("rng", compat), build, from_row)
 
 
 def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
@@ -527,7 +564,23 @@ def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
     enabled, so the guess replaces it with a warning. The label is None when the
     board has no watchdog node to use, which a caller that turns the watchdog on
     must report. Read once per board."""
-    return _cached_for_board(board, "watchdog", lambda: _find_watchdog(board))
+    return _cached_for_board(
+        board, "watchdog", lambda: _find_watchdog(board), _watchdog_from_row
+    )
+
+
+def _watchdog_from_row(row: Mapping[str, Any]) -> tuple[str | None, bool]:
+    nodes = row.get("watchdog", [])
+    for node in nodes:
+        if node.get("watchdog0"):
+            return node["name"], node["enabled"]
+    candidates = [node for node in nodes if node["enabled"]] or nodes
+    return (candidates[0]["name"] if candidates else None), False
+
+
+def _binding_folder(node: Any) -> str | None:
+    """The name of the folder of the node's binding, such as "watchdog"."""
+    return Path(node.binding_path).parent.name if node.binding_path else None
 
 
 def _find_watchdog(board: str) -> tuple[str | None, bool]:
@@ -544,9 +597,7 @@ def _find_watchdog(board: str) -> tuple[str | None, bool]:
     watchdogs = [
         node
         for node in edt.nodes
-        if node.binding_path
-        and Path(node.binding_path).parent.name == "watchdog"
-        and node.labels
+        if _binding_folder(node) == "watchdog" and node.labels
     ]
     # Enabled ones first; sort() keeps devicetree order otherwise
     watchdogs.sort(key=lambda node: node.status != "okay")
@@ -564,10 +615,17 @@ def _find_watchdog(board: str) -> tuple[str | None, bool]:
 
 def get_console_uart_label(board: str) -> str | None:
     """The label of the board's ``zephyr,console`` UART, which is UART0, or None."""
-    node = _get_edt(board).chosen_node("zephyr,console")
-    if node is None or not node.labels:
-        return None
-    return node.labels[0]
+    return _cached_for_board(
+        board,
+        ("chosen", "console"),
+        lambda: _chosen_label(board, "zephyr,console"),
+        lambda row: row.get("console"),
+    )
+
+
+def _chosen_label(board: str, chosen: str) -> str | None:
+    node = _get_edt(board).chosen_node(chosen)
+    return node.labels[0] if node is not None and node.labels else None
 
 
 def get_uart_controller_labels(board: str) -> list[str]:
@@ -579,14 +637,10 @@ def _discover_uart_node_labels(board: str) -> dict[str, str]:
     """UART0, UART1, ... mapped to the board's labels: the console first, if it has
     one, then the others by label, enabled ones first. These are not the hardware
     numbers and can shift when a board file enables another UART."""
-
-    def build() -> dict[str, str]:
-        labels = get_uart_controller_labels(board)
-        if (console := get_console_uart_label(board)) is not None:
-            labels = [console] + [label for label in labels if label != console]
-        return {f"UART{i}": label for i, label in enumerate(labels)}
-
-    return _cached_for_board(board, "uart_map", build)
+    labels = get_uart_controller_labels(board)
+    if (console := get_console_uart_label(board)) is not None:
+        labels = [console] + [label for label in labels if label != console]
+    return {f"UART{i}": label for i, label in enumerate(labels)}
 
 
 def resolve_uart_node_label(board: str, hw_uart: str) -> str:
@@ -734,20 +788,47 @@ def _pinctrl_node(board: str, label: str) -> Any:
     return node
 
 
-def dts_node_label_exists(board: str, label: str) -> bool:
-    """Return True if some node anywhere in board's DTS carries devicetree label
-    `label`. Used to require an existing pinctrl node (e.g. "uart1_default") before
-    generating a tx_pin/rx_pin override for it -- merging into a node that doesn't
-    exist would silently produce one missing whatever properties (bias-pull-up,
-    input-enable, etc.) the board's own convention expects it to have."""
-    return _labeled_node(board, label) is not None
+def rtt_node_exists(board: str, label: str) -> bool:
+    """True if the board's devicetree has an RTT node labeled `label`, which a
+    second node with that label would clash with."""
+    return _cached_for_board(
+        board,
+        ("rtt", label),
+        lambda: _labeled_node(board, label) is not None,
+        lambda row: any(node["name"] == label for node in row.get("rtt", [])),
+    )
 
 
-def dts_node_enabled(board: str, label: str) -> bool:
-    """Return True if the node labeled `label` has status "okay"; False if it is disabled
-    or missing."""
-    node = _labeled_node(board, label)
-    return node is not None and node.status == "okay"
+def clock_enabled(board: str, label: str) -> bool:
+    """True if the clock node labeled `label` has status "okay"; False if it is
+    disabled or missing."""
+
+    def build() -> bool:
+        node = _labeled_node(board, label)
+        return node is not None and node.status == "okay"
+
+    return _cached_for_board(
+        board,
+        ("clock", label),
+        build,
+        lambda row: any(
+            node["name"] == label and node["enabled"] for node in row.get("clocks", [])
+        ),
+    )
+
+
+def _pinctrl_label_from_row(row: Mapping[str, Any], label: str) -> str | None:
+    """The label of the node that holds pinctrl for `label`: the node itself or the
+    parent the row gives its bus entry."""
+    pinctrl = row.get("pinctrl", [])
+    if label in pinctrl:
+        return label
+    for bus in ("uart", "spi", "i2c", "can"):
+        for node in row.get(bus, []):
+            if node["name"] == label:
+                parent = node.get("parent")
+                return parent if parent in pinctrl else None
+    return None
 
 
 def has_pinctrl_configured(board: str, label: str) -> bool:
@@ -755,18 +836,35 @@ def has_pinctrl_configured(board: str, label: str) -> bool:
     pinctrl-<N> property. Checks ancestors because some vendors (e.g. Renesas RA's
     sci<N>/uart<N> split) put pinctrl on a parent node, not the node a port label
     resolves to -- no Zephyr binding guarantees a `<label>_default` name exists."""
-    return _pinctrl_node(board, label) is not None
+    return _cached_for_board(
+        board,
+        ("has_pinctrl", label),
+        lambda: _pinctrl_node(board, label) is not None,
+        lambda row: _pinctrl_label_from_row(row, label) is not None,
+    )
 
 
 def get_gpio_port_size(board: str, label: str) -> int:
     """Return how many pins the GPIO controller `label` has (0 if the board has no
     such node)."""
-    node = _labeled_node(board, label)
-    if node is None:
-        return 0
-    ngpios = node.props.get("ngpios")
-    # 32 is the gpio-controller binding's documented default.
-    return ngpios.val if ngpios is not None else 32
+
+    def build() -> int:
+        node = _labeled_node(board, label)
+        if node is None:
+            return 0
+        ngpios = node.props.get("ngpios")
+        # 32 is the gpio-controller binding's documented default.
+        return ngpios.val if ngpios is not None else 32
+
+    return _cached_for_board(
+        board,
+        ("gpio", label),
+        build,
+        lambda row: next(
+            (node["ngpios"] for node in row.get("gpio", []) if node["name"] == label),
+            0,
+        ),
+    )
 
 
 def board_has_pm_states(board: str) -> bool:
@@ -775,8 +873,14 @@ def board_has_pm_states(board: str) -> bool:
     own `select HAS_PM` (confirmed: present for esp32/silabs, absent for
     nrf52/rp2040). Boards without it still run arch_cpu_idle() unconditionally, but
     how much power that actually saves is SoC-specific and not verified here."""
-    edt = _get_edt(board)
-    return any("zephyr,power-state" in node.compats for node in edt.nodes)
+    return _cached_for_board(
+        board,
+        "pm_states",
+        lambda: any(
+            "zephyr,power-state" in node.compats for node in _get_edt(board).nodes
+        ),
+        lambda row: row.get("pm_states", False),
+    )
 
 
 def board_has_cpu_freq_pstates(board: str) -> bool:
@@ -784,8 +888,29 @@ def board_has_cpu_freq_pstates(board: str) -> bool:
     Unlike power-states, cpu_freq P-state bindings are per-SoC (e.g.
     "nxp,mcxn-pstate" never appears as "zephyr,pstate" too), so the container
     node's name, not a shared compatible, is the only thing to match on."""
-    edt = _get_edt(board)
-    return any(node.name == "performance-states" for node in edt.nodes)
+    return _cached_for_board(
+        board,
+        "cpu_freq_pstates",
+        lambda: any(
+            node.name == "performance-states" for node in _get_edt(board).nodes
+        ),
+        lambda row: row.get("cpu_freq_pstates", False),
+    )
+
+
+def _pin_property() -> str | None:
+    """The pin property of the family's pinctrl groups, for the families that remap
+    pins; the board table holds pinctrl states only for them. Asked only with a
+    board table row, so with a variant."""
+    from . import zephyr_variant
+
+    return getattr(zephyr_variant().family_module, "PROPERTY_NAME", None)
+
+
+def _states_from_row(row: Mapping[str, Any], label: str) -> list[dict[str, Any]] | None:
+    if (node := _pinctrl_label_from_row(row, label)) is None:
+        return None
+    return row.get("pinctrl_states", {}).get(node)
 
 
 def _pinctrl_states_for_node(node) -> list[tuple[str, list[str]]] | None:
@@ -808,8 +933,19 @@ def get_pinctrl_states(board: str, label: str) -> list[tuple[str, list[str]]] | 
     edtlib's Node.pinctrls[*].conf_nodes instead of guessing a
     `<label>_default`-style name, which no Zephyr binding guarantees (e.g.
     esp32 labels it `spim<N>_default` for `&spi<N>`, not `spi<N>_default`)."""
-    node = _pinctrl_node(board, label)
-    return None if node is None else _pinctrl_states_for_node(node)
+
+    def build() -> list[tuple[str, list[str]]] | None:
+        node = _pinctrl_node(board, label)
+        return None if node is None else _pinctrl_states_for_node(node)
+
+    def from_row(row: Mapping[str, Any]) -> list[tuple[str, list[str]]] | None:
+        if _pin_property() is None:
+            return build()
+        if (states := _states_from_row(row, label)) is None:
+            return None
+        return [(state["node"], list(state["groups"])) for state in states]
+
+    return _cached_for_board(board, ("pinctrl_states", label), build, from_row)
 
 
 def get_pinctrl_state_names(board: str, label: str) -> list[str] | None:
@@ -817,10 +953,21 @@ def get_pinctrl_state_names(board: str, label: str) -> list[str] | None:
     pinctrl-<N> order, for the node `label` (or an ancestor) -- or None if
     the node has none, or a state is unnamed. Needed because overriding pinctrl-0 must restate every state
     with a matching pinctrl-names count, or it's a DTS compile error."""
-    if (node := _pinctrl_node(board, label)) is None:
-        return None
-    names = [p.name for p in node.pinctrls]
-    return names if all(name is not None for name in names) else None
+
+    def build() -> list[str] | None:
+        if (node := _pinctrl_node(board, label)) is None:
+            return None
+        names = [p.name for p in node.pinctrls]
+        return names if all(name is not None for name in names) else None
+
+    def from_row(row: Mapping[str, Any]) -> list[str] | None:
+        if _pin_property() is None:
+            return build()
+        if (states := _states_from_row(row, label)) is None:
+            return None
+        return [state["name"] for state in states]
+
+    return _cached_for_board(board, ("pinctrl_state_names", label), build, from_row)
 
 
 def get_pinctrl_group_property(
@@ -833,14 +980,54 @@ def get_pinctrl_group_property(
     caller decode a family's own bit-encoding (e.g. ESP32's ESP32_PINMUX
     sig_i/sig_o fields) to determine which group carries which signal from
     real, already-parsed data, instead of assuming group order."""
-    node = _labeled_node(board, pinctrl_label)
-    group_node = None if node is None else node.children.get(group_name)
-    if group_node is None:
+
+    def build() -> list[int] | None:
+        node = _labeled_node(board, pinctrl_label)
+        group_node = None if node is None else node.children.get(group_name)
+        if group_node is None:
+            return None
+        prop = group_node.props.get(property_name)
+        if prop is None or not isinstance(prop.val, list):
+            return None
+        return prop.val
+
+    def from_row(row: Mapping[str, Any]) -> list[int] | None:
+        if property_name != _pin_property():
+            return build()
+        for states in row.get("pinctrl_states", {}).values():
+            for state in states:
+                if state["node"] == pinctrl_label:
+                    return state["groups"].get(group_name) or None
         return None
-    prop = group_node.props.get(property_name)
-    if prop is None or not isinstance(prop.val, list):
-        return None
-    return prop.val
+
+    return _cached_for_board(
+        board,
+        ("pinctrl_group", pinctrl_label, group_name, property_name),
+        build,
+        from_row,
+    )
+
+
+def get_silabs_adc0_analog_buses(board: str) -> list[int]:
+    """The `silabs,analog-bus` values of adc0's pinctrl groups, in every state."""
+
+    def build() -> list[int]:
+        return [
+            value
+            for state, groups in get_pinctrl_states(board, "adc0") or []
+            for group in groups
+            for value in get_pinctrl_group_property(
+                board, state, group, "silabs,analog-bus"
+            )
+            or []
+        ]
+
+    return _cached_for_board(
+        board,
+        "adc0_analog_bus",
+        build,
+        lambda row: row.get("adc0_analog_bus", []),
+    )
 
 
 def get_existing_cdc_acm_uart_label(board: str) -> str | None:
@@ -895,33 +1082,37 @@ def get_board_features(board: str) -> list[str]:
     """Return sorted hardware feature names detected via DTS `compatible`
     matches. Disabled nodes count -- the SoC has
     the hardware either way, an application overlay just hasn't turned it on."""
-    edt = _get_edt(board)
-    present_compats: set[str] = set()
-    for node in edt.nodes:
-        present_compats.update(node.compats)
+    return _cached_for_board(
+        board,
+        "features",
+        lambda: _scan_board_features(board),
+        lambda row: row.get("features", []),
+    )
 
-    features = sorted(
+
+def _scan_board_features(board: str) -> list[str]:
+    present_compats: set[str] = set()
+    for node in _get_edt(board).nodes:
+        present_compats.update(node.compats)
+    return sorted(
         name
         for name, compats in _FEATURE_COMPATIBLES.items()
         if any(c in present_compats for c in compats)
     )
-    _LOGGER.debug(
-        "[zephyr] DTS-detected (might be disabled) hardware features for '%s': %s",
-        board,
-        features,
-    )
-    return features
 
 
-def get_board_yaml_supported(board: str) -> list[str] | None:
-    """Return the board's own `supported:` list from its Twister YAML, or None.
-    Read once per board."""
+def get_board_yaml_supported(board: str) -> list[str]:
+    """Return the board's own `supported:` list from its Twister YAML; empty when
+    it has none. Read once per board."""
     return _cached_for_board(
-        board, "yaml_supported", lambda: _lookup_board_yaml_supported(board)
+        board,
+        "yaml_supported",
+        lambda: _lookup_board_yaml_supported(board),
+        lambda row: row.get("supported", []),
     )
 
 
-def _lookup_board_yaml_supported(board: str) -> list[str] | None:
+def _lookup_board_yaml_supported(board: str) -> list[str]:
     # The devicetree step writes the board's folders to build_info.yml
     _get_edt(board)
     try:
@@ -930,21 +1121,21 @@ def _lookup_board_yaml_supported(board: str) -> list[str] | None:
         ]
     except (OSError, ValueError) as exc:
         _LOGGER.debug("[zephyr] No board folder for '%s': %s", board, exc)
-        return None
+        return []
 
     yaml_file = _find_board_yaml(board_dir, board)
     if yaml_file is None:
         _LOGGER.debug("[zephyr] No board metadata YAML found for '%s'", board)
-        return None
+        return []
 
     try:
         doc = yaml.safe_load(yaml_file.read_text())
     except (OSError, yaml.YAMLError) as exc:
         _LOGGER.debug("[zephyr] Failed to parse board YAML for '%s': %s", board, exc)
-        return None
+        return []
 
     if not isinstance(doc, dict):
-        return None
+        return []
     return sorted(str(s) for s in doc.get("supported") or [])
 
 
@@ -1005,9 +1196,17 @@ _PARTITION_NODE_COMPATS = {"zephyr,mapped-partition", "fixed-subpartitions"}
 def get_board_partitions(board: str) -> list[tuple[str, int, int]]:
     """Return (label, offset, size) flash partitions defined by the board's DTS,
     sorted by offset."""
-    edt = _get_edt(board)
+    return _cached_for_board(
+        board,
+        "partitions",
+        lambda: _scan_board_partitions(board),
+        lambda row: row.get("partitions", []),
+    )
+
+
+def _scan_board_partitions(board: str) -> list[tuple[str, int, int]]:
     partitions: list[tuple[str, int, int]] = []
-    for node in edt.nodes:
+    for node in _get_edt(board).nodes:
         if node.label is None or not node.regs:
             continue
         own_compats = set(node.compats)
@@ -1019,7 +1218,6 @@ def get_board_partitions(board: str) -> list[tuple[str, int, int]]:
             partitions.append((node.label, node.regs[0].addr, node.regs[0].size))
 
     partitions.sort(key=lambda p: p[1])
-    _LOGGER.debug("[zephyr] Flash partitions for '%s': %s", board, partitions)
     return partitions
 
 
@@ -1116,20 +1314,129 @@ _BUS_LOOKUP: dict[str, Callable[[str], list[str] | None]] = {
 }
 
 
-def board_table_lookups(board: str, rng_compat: str | None) -> dict[Hashable, Any]:
-    """The answers the board table stores for `board`, by their names in the lookup
-    cache: the lookups a build of a variant with `rng_compat` makes. A change to
-    what they return, or a new lookup here, needs the tables regenerated
-    with script/generate-zephyr-boards.py."""
-    # Cache names as _bus_node_labels() gives them
-    lookups: dict[Hashable, Any] = {
-        "uart_map": _discover_uart_node_labels(board),
-        "watchdog": get_watchdog_node_label(board),
-        ("bus", "spi"): get_spi_controller_labels(board),
-        ("bus", "i2c"): get_i2c_controller_labels(board),
-        ("class", "can"): get_can_controller_labels(board),
-    }
-    # zephyr_entropy_to_code() looks nothing up without a compatible
-    if rng_compat is not None:
-        lookups[("rng", rng_compat)] = get_rng_node_label(board, rng_compat)
-    return lookups
+def board_row(board: str, variant: "ZephyrVariant") -> dict[str, Any]:
+    """The devicetree facts the board table stores for `board` of `variant`, which
+    every lookup works its answer out from. A change to them needs the tables
+    regenerated with script/generate-zephyr-boards.py."""
+    edt = _get_edt(board)
+    row: dict[str, Any] = {}
+
+    def put(key: str, value: Any) -> None:
+        # A key with nothing to say is left out
+        if value:
+            row[key] = value
+
+    def entry(node: Any, **extra: Any) -> dict[str, Any]:
+        fields = {"name": node.labels[0], "enabled": node.status == "okay"}
+        return fields | {k: v for k, v in extra.items() if v is not None}
+
+    def nodes(match: Callable[[Any], bool], **extra: Callable[[Any], Any]) -> list:
+        return [
+            entry(node, **{k: f(node) for k, f in extra.items()})
+            for node in edt.nodes
+            if node.labels and match(node)
+        ]
+
+    put("console", _chosen_label(board, "zephyr,console"))
+    put("entropy", _chosen_label(board, "zephyr,entropy"))
+    for bus, labels in (
+        ("uart", get_uart_controller_labels(board)),
+        ("spi", get_spi_controller_labels(board)),
+        ("i2c", get_i2c_controller_labels(board)),
+        ("can", get_can_controller_labels(board)),
+    ):
+        put(
+            bus,
+            [
+                entry(node, parent=_label_of(node.parent))
+                for node in (edt.label2node[label] for label in labels)
+            ],
+        )
+    for node in edt.nodes:
+        if "watchdog0" in node.aliases and not node.labels:
+            raise EsphomeError(
+                f"Board {board}: its watchdog0 alias names {node.path}, which has "
+                "no label"
+            )
+    put(
+        "watchdog",
+        nodes(
+            lambda node: (
+                "watchdog0" in node.aliases or _binding_folder(node) == "watchdog"
+            ),
+            watchdog0=lambda node: True if "watchdog0" in node.aliases else None,
+        ),
+    )
+    put(
+        "gpio",
+        nodes(
+            lambda node: (
+                (prop := node.props.get("gpio-controller")) is not None and prop.val
+            ),
+            ngpios=lambda node: get_gpio_port_size(board, node.labels[0]),
+        ),
+    )
+    put(
+        "nfct",
+        nodes(
+            lambda node: bool(_NFCT_COMPATS & set(node.compats)),
+            compat=lambda node: next(c for c in node.compats if c in _NFCT_COMPATS),
+        ),
+    )
+    if variant.rng_compat is not None:
+        put("rng", nodes(lambda node: variant.rng_compat in node.compats))
+    put("clocks", nodes(lambda node: _binding_folder(node) == "clock"))
+    put("uicr", nodes(lambda node: "nordic,nrf-uicr" in node.compats))
+    put("rtt", nodes(lambda node: SEGGER_RTT_UART in node.compats))
+    put("cdc_acm", nodes(lambda node: "zephyr,cdc-acm-uart" in node.compats))
+    pinctrl = sorted(
+        (node.labels[0] for node in edt.nodes if node.labels and node.pinctrls),
+        key=_natural_key,
+    )
+    put("pinctrl", pinctrl)
+    if (prop_name := getattr(variant.family_module, "PROPERTY_NAME", None)) is not None:
+        put(
+            "pinctrl_states",
+            {
+                label: _states_for_row(board, edt.label2node[label], prop_name)
+                for label in pinctrl
+            },
+        )
+    put("adc0_analog_bus", get_silabs_adc0_analog_buses(board))
+    put("pm_states", board_has_pm_states(board))
+    put("cpu_freq_pstates", board_has_cpu_freq_pstates(board))
+    put("supported", get_board_yaml_supported(board))
+    put("features", get_board_features(board))
+    if variant.swap_methods:
+        put("partitions", get_board_partitions(board))
+    return row
+
+
+_NFCT_COMPATS = {"nordic,nrf-nfct", "nordic,nrf-nfct-v2"}
+
+
+def _label_of(node: Any) -> str | None:
+    return node.labels[0] if node is not None and node.labels else None
+
+
+def _states_for_row(board: str, node: Any, prop_name: str) -> list[dict[str, Any]]:
+    """The board table's pinctrl states of `node`; raises EsphomeError for a state
+    the lookups can't name."""
+    states = []
+    for pinctrl in node.pinctrls:
+        conf_nodes = pinctrl.conf_nodes
+        if not conf_nodes or not conf_nodes[0].labels or pinctrl.name is None:
+            raise EsphomeError(
+                f"Board {board}: pinctrl-{len(states)} of {node.path} needs a name "
+                "and a labeled first node"
+            )
+        # The first node only, as get_pinctrl_states() reads it
+        conf_node = conf_nodes[0]
+        groups = {}
+        for name, group in conf_node.children.items():
+            prop = group.props.get(prop_name)
+            groups[name] = list(prop.val) if prop is not None else []
+        states.append(
+            {"name": pinctrl.name, "node": conf_node.labels[0], "groups": groups}
+        )
+    return states

@@ -105,11 +105,13 @@ def empty_zephyr_data(
 
 
 def use_empty_devicetree(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give every board a devicetree that reads fine but has no nodes."""
+    """Give every board a devicetree that reads fine but has no nodes, and no board
+    table row."""
     edt = SimpleNamespace(
         nodes=[], chosen_nodes={}, label2node={}, chosen_node=lambda name: None
     )
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+    monkeypatch.setattr(dts_lookup, "_board_table_row", lambda board: None)
 
 
 class FakeReg:
@@ -143,6 +145,7 @@ class FakeNode:
         pinctrls: list[object] | None = None,
         children: dict[str, FakeNode] | None = None,
         props: dict[str, object] | None = None,
+        name: str = "",
     ) -> None:
         self.labels = labels or []
         self.buses = buses or []
@@ -158,6 +161,7 @@ class FakeNode:
         self.pinctrls = pinctrls or []
         self.children = children or {}
         self.props = props or {}
+        self.name = name
 
 
 class FakeEdt:

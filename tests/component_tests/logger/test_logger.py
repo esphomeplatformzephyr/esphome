@@ -279,7 +279,7 @@ def test_zephyr_rtt_reuses_board_node(
     from esphome.components.zephyr.const import KEY_OVERLAY  # noqa: PLC0415
 
     monkeypatch.setattr(
-        dts_lookup, "dts_node_label_exists", lambda board, label: label == "rtt0"
+        dts_lookup, "rtt_node_exists", lambda board, label: label == "rtt0"
     )
     generate_main("tests/component_tests/logger/test_logger_zephyr_rtt.yaml")
     overlay = "".join(zephyr_data()[KEY_OVERLAY].values())

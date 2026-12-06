@@ -72,7 +72,7 @@ def enable_rtt_node(channel: int, owner: str) -> str:
         zephyr_data,
         zephyr_framework_type,
     )
-    from .dts_lookup import dts_node_label_exists
+    from .dts_lookup import rtt_node_exists
 
     claim_rtt_channel(channel, owner)
     if zephyr_framework_type() == "ncs":
@@ -86,7 +86,7 @@ def enable_rtt_node(channel: int, owner: str) -> str:
     # alongside Logger's own output.
     zephyr_add_prj_conf("LOG_BACKEND_RTT", False, required=False)
     label = f"rtt{channel}"
-    if dts_node_label_exists(zephyr_data()[KEY_BOARD], label):
+    if rtt_node_exists(zephyr_data()[KEY_BOARD], label):
         zephyr_add_overlay(f"""&{label} {{ status = "okay"; }};""")
     else:
         zephyr_add_overlay(

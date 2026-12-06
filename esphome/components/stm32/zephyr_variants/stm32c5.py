@@ -27,10 +27,7 @@ from esphome.components.zephyr.const import (
     declare_component_id,
     zephyr_ns,
 )
-from esphome.components.zephyr.dts_lookup import (
-    dts_node_enabled,
-    has_pinctrl_configured,
-)
+from esphome.components.zephyr.dts_lookup import clock_enabled, has_pinctrl_configured
 from esphome.components.zephyr.partitions import BootLayout
 from esphome.components.zephyr.variants import (
     ZEPHYR_MAINLINE,
@@ -182,7 +179,7 @@ def _xiao_to_code(config: ConfigType) -> None:
             # MCUboot is built without USB, so the board's USB console does not exist in it.
             zephyr_add_prj_conf("UART_CONSOLE", False, image="mcuboot")
         # The board DTS has no USB clock or pins; each is added only while it is missing.
-        if not dts_node_enabled(config[CONF_BOARD], "clk48"):
+        if not clock_enabled(config[CONF_BOARD], "clk48"):
             # HSE is 48 MHz on this board.
             zephyr_add_overlay(
                 '&clk48 { clocks = <&rcc STM32_SRC_HSE CK48_SEL(3)>; status = "okay"; };'

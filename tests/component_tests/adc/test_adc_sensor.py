@@ -71,22 +71,20 @@ def test_adc_default_setters_are_not_emitted(
         # xg24_ek2703a: IADC on ABUS_BEVEN1_IADC0 because VDAC0 holds slot 0
         ([0x80005100], "<0x80005100>, <ABUS_BODD0_IADC0>"),
         # xg27_dk2602a: no IADC pinctrl on the board
-        (None, "<ABUS_BEVEN0_IADC0>, <ABUS_BODD0_IADC0>"),
+        ([], "<ABUS_BEVEN0_IADC0>, <ABUS_BODD0_IADC0>"),
     ],
 )
 def test_silabs_adc_reuses_board_analog_bus(
     generate_main: Callable[[str | Path], str],
     monkeypatch: pytest.MonkeyPatch,
-    board_buses: list[int] | None,
+    board_buses: list[int],
     expected: str,
 ) -> None:
     """A bus+parity the board already allocates keeps its slot; others get slot 0."""
     from esphome.components import zephyr  # noqa: PLC0415
     from esphome.components.zephyr.const import KEY_OVERLAY  # noqa: PLC0415
 
-    states = None if board_buses is None else [("iadc0_default", ["group0"])]
-    monkeypatch.setattr(zephyr, "get_pinctrl_states", lambda *_: states)
-    monkeypatch.setattr(zephyr, "get_pinctrl_group_property", lambda *_: board_buses)
+    monkeypatch.setattr(zephyr, "get_silabs_adc0_analog_buses", lambda _: board_buses)
 
     generate_main("tests/component_tests/adc/test_adc_zephyr_efr32mg24.yaml")
     overlay = "".join(zephyr.zephyr_data()[KEY_OVERLAY].values())

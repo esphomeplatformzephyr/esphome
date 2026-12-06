@@ -110,7 +110,7 @@ def test_to_code_builds_uf2_and_touch_only_on_the_xiao(
     with (
         patch(f"{_C5}.zephyr_add_prj_conf") as mock_conf,
         patch(f"{_C5}.zephyr_add_overlay"),
-        patch(f"{_C5}.dts_node_enabled", return_value=True),
+        patch(f"{_C5}.clock_enabled", return_value=True),
         patch(f"{_C5}.has_pinctrl_configured", return_value=True),
         patch.object(stm32c5.cg, "add_define") as mock_define,
         patch.object(CORE, "add_job") as mock_job,
@@ -133,7 +133,7 @@ def test_to_code_turns_off_the_mcuboot_console_on_the_xiao(tmp_path: Path) -> No
     with (
         patch(f"{_C5}.zephyr_add_prj_conf") as mock_conf,
         patch(f"{_C5}.zephyr_add_overlay"),
-        patch(f"{_C5}.dts_node_enabled", return_value=True),
+        patch(f"{_C5}.clock_enabled", return_value=True),
         patch(f"{_C5}.has_pinctrl_configured", return_value=True),
         patch.object(stm32c5.cg, "add_define") as mock_define,
         patch.object(CORE, "add_job") as mock_job,
@@ -160,7 +160,7 @@ def test_to_code_adds_usb_clock_and_pins_only_while_the_board_lacks_them(
     with (
         patch(f"{_C5}.zephyr_add_prj_conf"),
         patch(f"{_C5}.zephyr_add_overlay") as mock_overlay,
-        patch(f"{_C5}.dts_node_enabled", return_value=clk48) as mock_enabled,
+        patch(f"{_C5}.clock_enabled", return_value=clk48) as mock_enabled,
         patch(f"{_C5}.has_pinctrl_configured", return_value=usb_pins),
         patch.object(stm32c5.cg, "add_define"),
         patch.object(CORE, "add_job"),
