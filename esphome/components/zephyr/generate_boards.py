@@ -111,14 +111,20 @@ def _variant_targets(
 ) -> dict[str, str]:
     """The variant's board targets, named as a build's `board:` is after
     qualify_board(): target -> its full name. With a `soc`, each board's
-    soc[/qualifier] target; else each target of the variant's series, the bare board
-    when it is the board's only target, as Zephyr accepts."""
+    soc[/qualifier] target and the board variants under it (rpi_pico/rp2040/w); else
+    each target of the variant's series, the bare board when it is the board's only
+    target, as Zephyr accepts."""
     targets: dict[str, str] = {}
     if variant.soc is not None:
         for board, info in boards.items():
-            target = qualify_board(variant, board)
-            if target.removeprefix(f"{board}/") in info["targets"]:
-                targets[target] = info["full_name"]
+            base = qualify_board(variant, board).removeprefix(f"{board}/")
+            for qualifier in info["targets"]:
+                if qualifier == base:
+                    targets[f"{board}/{qualifier}"] = info["full_name"]
+                elif qualifier.startswith(f"{base}/"):
+                    targets[f"{board}/{qualifier}"] = (
+                        f"{info['full_name']} ({qualifier})"
+                    )
         return targets
     if variant.soc_series is None:
         raise EsphomeError(f"Variant {variant.name} has neither soc nor soc_series")

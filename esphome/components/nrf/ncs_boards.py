@@ -123,6 +123,352 @@ BOARDS = {
             ("storage", 0xF8000, 0x8000),
         ],
     },
+    "adafruit_feather_nrf52840/nrf52840/sense": {
+        "name": "Feather nRF52840 (Express, Sense) (nrf52840/sense)",
+        "variant": VARIANT_NRF52,
+        "console": "uart0",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi1", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": False}],
+        "watchdog": [{"name": "wdt", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "clock", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "pinctrl": ["i2c0", "qspi", "spi1", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [201326604, 184549387]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c0_sleep",
+                    "groups": {"group1": [201326604, 184549387]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539283,
+                            520093713,
+                            536870934,
+                            553648151,
+                            570425365,
+                            503316500,
+                        ],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539283,
+                            520093713,
+                            536870934,
+                            553648151,
+                            570425365,
+                            503316500,
+                        ],
+                    },
+                },
+            ],
+            "spi1": [
+                {
+                    "name": "default",
+                    "node": "spi1_default",
+                    "groups": {"group1": [67108878, 83886093, 100663311]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi1_sleep",
+                    "groups": {"group1": [67108878, 83886093, 100663311]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [25, 16777240]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [25, 16777240]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "ble",
+            "counter",
+            "feather_i2c",
+            "feather_serial",
+            "feather_spi",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["BLE", "IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("mcuboot", 0x0, 0xC000),
+            ("image-0", 0xC000, 0x76000),
+            ("image-1", 0x82000, 0x76000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
+    "adafruit_feather_nrf52840/nrf52840/sense/uf2": {
+        "name": "Feather nRF52840 (Express, Sense) (nrf52840/sense/uf2)",
+        "variant": VARIANT_NRF52,
+        "console": "board_cdc_acm_uart",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "board_cdc_acm_uart", "enabled": True, "parent": "usbd"},
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi1", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": False}],
+        "watchdog": [{"name": "wdt", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "clock", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "cdc_acm": [{"name": "board_cdc_acm_uart", "enabled": True}],
+        "pinctrl": ["i2c0", "qspi", "spi1", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [201326604, 184549387]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c0_sleep",
+                    "groups": {"group1": [201326604, 184549387]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539283,
+                            520093713,
+                            536870934,
+                            553648151,
+                            570425365,
+                            503316500,
+                        ],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539283,
+                            520093713,
+                            536870934,
+                            553648151,
+                            570425365,
+                            503316500,
+                        ],
+                    },
+                },
+            ],
+            "spi1": [
+                {
+                    "name": "default",
+                    "node": "spi1_default",
+                    "groups": {"group1": [67108878, 83886093, 100663311]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi1_sleep",
+                    "groups": {"group1": [67108878, 83886093, 100663311]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [25, 16777240]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [25, 16777240]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "ble",
+            "counter",
+            "feather_i2c",
+            "feather_serial",
+            "feather_spi",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["BLE", "IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("SoftDevice", 0x0, 0x26000),
+            ("Application", 0x26000, 0xC6000),
+            ("Storage", 0xEC000, 0x8000),
+            ("UF2", 0xF4000, 0xC000),
+        ],
+    },
+    "adafruit_feather_nrf52840/nrf52840/uf2": {
+        "name": "Feather nRF52840 (Express, Sense) (nrf52840/uf2)",
+        "variant": VARIANT_NRF52,
+        "console": "board_cdc_acm_uart",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "board_cdc_acm_uart", "enabled": True, "parent": "usbd"},
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi1", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": False}],
+        "watchdog": [{"name": "wdt", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "clock", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "cdc_acm": [{"name": "board_cdc_acm_uart", "enabled": True}],
+        "pinctrl": ["i2c0", "qspi", "spi1", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [201326604, 184549387]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c0_sleep",
+                    "groups": {"group1": [201326604, 184549387]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539283,
+                            520093713,
+                            536870934,
+                            553648151,
+                            570425365,
+                            503316500,
+                        ],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539283,
+                            520093713,
+                            536870934,
+                            553648151,
+                            570425365,
+                            503316500,
+                        ],
+                    },
+                },
+            ],
+            "spi1": [
+                {
+                    "name": "default",
+                    "node": "spi1_default",
+                    "groups": {"group1": [67108878, 83886093, 100663311]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi1_sleep",
+                    "groups": {"group1": [67108878, 83886093, 100663311]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [25, 16777240]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [25, 16777240]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "ble",
+            "counter",
+            "feather_i2c",
+            "feather_serial",
+            "feather_spi",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["BLE", "IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("SoftDevice", 0x0, 0x26000),
+            ("Application", 0x26000, 0xC6000),
+            ("Storage", 0xEC000, 0x8000),
+            ("UF2", 0xF4000, 0xC000),
+        ],
+    },
     "adafruit_itsybitsy/nrf52840": {
         "name": "ItsyBitsy nRF52840",
         "variant": VARIANT_NRF52,
@@ -385,6 +731,150 @@ BOARDS = {
             ("storage", 0xF8000, 0x8000),
         ],
     },
+    "arduino_nano_33_ble/nrf52840/sense": {
+        "name": "Arduino Nano 33 BLE (Sense) (nrf52840/sense)",
+        "variant": VARIANT_NRF52,
+        "console": "uart0",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi2", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": True}],
+        "watchdog": [{"name": "wdt", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "clock", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "pinctrl": ["i2c0", "i2c1", "pdm0", "pwm0", "pwm1", "pwm2", "spi2", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [201326623, 184549378]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c0_sleep",
+                    "groups": {"group1": [201326623, 184549378]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326606, 184549391]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326606, 184549391]},
+                },
+            ],
+            "pdm0": [
+                {
+                    "name": "default",
+                    "node": "pdm0_default",
+                    "groups": {"group1": [335544346, 352321561]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pdm0_sleep",
+                    "groups": {"group1": [335544346, 352321561]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098776, 385875984, 402653190]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098776, 385875984, 402653190]},
+                },
+            ],
+            "pwm1": [
+                {
+                    "name": "default",
+                    "node": "pwm1_default",
+                    "groups": {"group1": [369098793]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm1_sleep",
+                    "groups": {"group1": [369098793]},
+                },
+            ],
+            "pwm2": [
+                {
+                    "name": "default",
+                    "node": "pwm2_default",
+                    "groups": {"group1": [369098765]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm2_sleep",
+                    "groups": {"group1": [369098765]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spi2_default",
+                    "groups": {"group1": [67108877, 83886113, 100663336]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi2_sleep",
+                    "groups": {"group1": [67108877, 83886113, 100663336]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [35, 16777258]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [35, 16777258]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "ble",
+            "i2c",
+            "pwm",
+            "serial",
+            "spi",
+            "uart",
+            "usb_device",
+            "watchdog",
+        ],
+        "features": ["BLE", "IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("sam-ba", 0x0, 0x10000),
+            ("code", 0x10000, 0xE8000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
     "bl5340_dvk/nrf5340/cpuapp": {
         "name": "BL5340 DVK",
         "variant": VARIANT_NRF5340,
@@ -566,6 +1056,185 @@ BOARDS = {
             ("lfs_storage", 0x100000, 0x700000),
         ],
     },
+    "bl5340_dvk/nrf5340/cpuapp/ns": {
+        "name": "BL5340 DVK (nrf5340/cpuapp/ns)",
+        "variant": VARIANT_NRF5340,
+        "console": "uart0",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "uart3", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi2", "enabled": True},
+            {"name": "spi3", "enabled": True},
+            {"name": "spi4", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+        ],
+        "i2c": [
+            {"name": "i2c1", "enabled": True},
+            {"name": "i2c0", "enabled": False},
+            {"name": "i2c2", "enabled": False},
+            {"name": "i2c3", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio_exp0", "enabled": True, "ngpios": 8},
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "oscillators", "enabled": True},
+            {"name": "clock", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "pinctrl": ["i2c1", "pwm0", "qspi", "spi2", "spi3", "spi4", "uart0", "uart1"],
+        "pinctrl_states": {
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098780]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098780]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                            503316498,
+                        ],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                            503316498,
+                        ],
+                    },
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spi2_default",
+                    "groups": {"group1": [100663322, 83886107, 67108892]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi2_sleep",
+                    "groups": {"group1": [100663322, 83886107, 67108892]},
+                },
+            ],
+            "spi3": [
+                {
+                    "name": "default",
+                    "node": "spi3_default",
+                    "groups": {"group1": [67108910, 100663343, 83886125]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi3_sleep",
+                    "groups": {"group1": [67108910, 100663343, 83886125]},
+                },
+            ],
+            "spi4": [
+                {
+                    "name": "default",
+                    "node": "spi4_default",
+                    "groups": {"group1": [100663306, 83886089, 67108872]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi4_sleep",
+                    "groups": {"group1": [100663306, 83886089, 67108872]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [20, 16777238, 33554451, 50331669]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [20, 16777238, 33554451, 50331669]},
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {"group1": [40, 16777258, 33554471, 50331689]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart1_sleep",
+                    "groups": {"group1": [40, 16777258, 33554471, 50331689]},
+                },
+            ],
+        },
+        "supported": [
+            "counter",
+            "gpio",
+            "i2c",
+            "pwm",
+            "spi",
+            "uart",
+            "usb_device",
+            "watchdog",
+        ],
+        "features": ["IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("image-1", 0x0, 0xA0000),
+            ("mcuboot", 0x0, 0x10000),
+            ("image-0", 0x10000, 0xA0000),
+            ("image-1-nonsecure", 0xA0000, 0x40000),
+            ("image-0-nonsecure", 0xB0000, 0x40000),
+            ("image-scratch", 0xE0000, 0x20000),
+            ("storage", 0xF8000, 0x8000),
+            ("lfs_storage", 0x100000, 0x700000),
+        ],
+    },
     "bl54l15_dvk/nrf54l15/cpuapp": {
         "name": "BL54L15 DVK",
         "variant": VARIANT_NRF54L15,
@@ -681,6 +1350,110 @@ BOARDS = {
             ("image-0", 0x10000, 0xB2000),
             ("image-1", 0xC2000, 0xB2000),
             ("storage", 0x174000, 0x9000),
+        ],
+    },
+    "bl54l15_dvk/nrf54l15/cpuapp/ns": {
+        "name": "BL54L15 DVK (nrf54l15/cpuapp/ns)",
+        "variant": VARIANT_NRF54L15,
+        "console": "uart20",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart20", "enabled": True, "parent": "global_peripherals"},
+            {"name": "uart00", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "spi": [
+            {"name": "spi00", "enabled": True, "parent": "global_peripherals"},
+            {"name": "spi20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "i2c": [
+            {"name": "i2c20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "watchdog": [{"name": "wdt31", "enabled": False, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio2", "enabled": True, "ngpios": 11},
+            {"name": "gpio1", "enabled": True, "ngpios": 17},
+            {"name": "gpio0", "enabled": True, "ngpios": 7},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct-v2"}],
+        "clocks": [
+            {"name": "pclk", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+            {"name": "hfpll", "enabled": True},
+            {"name": "clock", "enabled": True},
+        ],
+        "pinctrl": ["pwm20", "spi00", "uart20", "uart30"],
+        "pinctrl_states": {
+            "pwm20": [
+                {
+                    "name": "default",
+                    "node": "pwm20_default",
+                    "groups": {"group1": [369098794]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm20_sleep",
+                    "groups": {"group1": [369098794]},
+                },
+            ],
+            "spi00": [
+                {
+                    "name": "default",
+                    "node": "spi00_default",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi00_sleep",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+            ],
+            "uart20": [
+                {
+                    "name": "default",
+                    "node": "uart20_default",
+                    "groups": {
+                        "group1": [36, 33554470],
+                        "group2": [16777253, 50331687],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart20_sleep",
+                    "groups": {"group1": [36, 16777253, 33554470, 50331687]},
+                },
+            ],
+            "uart30": [
+                {
+                    "name": "default",
+                    "node": "uart30_default",
+                    "groups": {"group1": [0, 33554434], "group2": [16777217, 50331651]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart30_sleep",
+                    "groups": {"group1": [0, 16777217, 33554434, 50331651]},
+                },
+            ],
+        },
+        "supported": ["adc", "adc", "counter", "gpio", "i2c", "i2s", "spi", "watchdog"],
+        "features": ["BLE", "IEEE802154"],
+        "partitions": [
+            ("image-0", 0x0, 0x80000),
+            ("tfm-ps", 0x80000, 0x4000),
+            ("tfm-its", 0x84000, 0x4000),
+            ("tfm-otp", 0x88000, 0x2000),
+            ("image-0-nonsecure", 0x8A000, 0xEB000),
+            ("storage", 0x175000, 0x8000),
         ],
     },
     "bl54l15u_dvk/nrf54l15/cpuapp": {
@@ -800,8 +1573,211 @@ BOARDS = {
             ("storage", 0x174000, 0x9000),
         ],
     },
+    "bl54l15u_dvk/nrf54l15/cpuapp/ns": {
+        "name": "BL54L15u DVK (nrf54l15/cpuapp/ns)",
+        "variant": VARIANT_NRF54L15,
+        "console": "uart20",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart20", "enabled": True, "parent": "global_peripherals"},
+            {"name": "uart00", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "spi": [
+            {"name": "spi00", "enabled": True, "parent": "global_peripherals"},
+            {"name": "spi20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "i2c": [
+            {"name": "i2c20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "watchdog": [{"name": "wdt31", "enabled": False, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio2", "enabled": True, "ngpios": 11},
+            {"name": "gpio1", "enabled": True, "ngpios": 17},
+            {"name": "gpio0", "enabled": True, "ngpios": 7},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct-v2"}],
+        "clocks": [
+            {"name": "pclk", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+            {"name": "hfpll", "enabled": True},
+            {"name": "clock", "enabled": True},
+        ],
+        "pinctrl": ["pwm20", "spi00", "uart20", "uart30"],
+        "pinctrl_states": {
+            "pwm20": [
+                {
+                    "name": "default",
+                    "node": "pwm20_default",
+                    "groups": {"group1": [369098794]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm20_sleep",
+                    "groups": {"group1": [369098794]},
+                },
+            ],
+            "spi00": [
+                {
+                    "name": "default",
+                    "node": "spi00_default",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi00_sleep",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+            ],
+            "uart20": [
+                {
+                    "name": "default",
+                    "node": "uart20_default",
+                    "groups": {
+                        "group1": [36, 33554470],
+                        "group2": [16777253, 50331687],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart20_sleep",
+                    "groups": {"group1": [36, 16777253, 33554470, 50331687]},
+                },
+            ],
+            "uart30": [
+                {
+                    "name": "default",
+                    "node": "uart30_default",
+                    "groups": {"group1": [0, 33554434], "group2": [16777217, 50331651]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart30_sleep",
+                    "groups": {"group1": [0, 16777217, 33554434, 50331651]},
+                },
+            ],
+        },
+        "supported": ["adc", "adc", "counter", "gpio", "i2c", "i2s", "spi", "watchdog"],
+        "features": ["BLE", "IEEE802154"],
+        "partitions": [
+            ("image-0", 0x0, 0x80000),
+            ("tfm-ps", 0x80000, 0x4000),
+            ("tfm-its", 0x84000, 0x4000),
+            ("tfm-otp", 0x88000, 0x2000),
+            ("image-0-nonsecure", 0x8A000, 0xEB000),
+            ("storage", 0x175000, 0x8000),
+        ],
+    },
     "bl654_dvk/nrf52840": {
         "name": "BL654 DVK",
+        "variant": VARIANT_NRF52,
+        "console": "uart0",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi1", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": False}],
+        "watchdog": [{"name": "wdt", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "clock", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "pinctrl": ["i2c0", "pwm0", "spi0", "spi1", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [201326618, 184549403]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c0_sleep",
+                    "groups": {"group1": [201326618, 184549403]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098765]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098765]},
+                },
+            ],
+            "spi0": [
+                {
+                    "name": "default",
+                    "node": "spi0_default",
+                    "groups": {"group1": [67108905, 83886120, 100663300]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi0_sleep",
+                    "groups": {"group1": [67108905, 83886120, 100663300]},
+                },
+            ],
+            "spi1": [
+                {
+                    "name": "default",
+                    "node": "spi1_default",
+                    "groups": {"group1": [67108883, 83886100, 100663317]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi1_sleep",
+                    "groups": {"group1": [67108883, 83886100, 100663317]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [6, 16777224, 33554437, 50331655]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [6, 16777224, 33554437, 50331655]},
+                },
+            ],
+        },
+        "supported": ["adc", "ble", "pwm", "usb_device", "watchdog"],
+        "features": ["BLE", "IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("mcuboot", 0x0, 0xC000),
+            ("image-0", 0xC000, 0x76000),
+            ("image-1", 0x82000, 0x76000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
+    "bl654_dvk/nrf52840/pa": {
+        "name": "BL654 DVK (nrf52840/pa)",
         "variant": VARIANT_NRF52,
         "console": "uart0",
         "entropy": "cryptocell",
@@ -1043,6 +2019,67 @@ BOARDS = {
             ("image-0", 0x10000, 0x66000),
             ("image-1", 0x76000, 0x66000),
             ("storage", 0xDC000, 0x4000),
+        ],
+    },
+    "bl654_usb/nrf52840/bare": {
+        "name": "BL654 USB (451-00004) (nrf52840/bare)",
+        "variant": VARIANT_NRF52,
+        "console": "board_cdc_acm_uart",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "board_cdc_acm_uart", "enabled": True, "parent": "usbd"},
+            {"name": "uart0", "enabled": False},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": False}, {"name": "i2c1", "enabled": False}],
+        "watchdog": [{"name": "wdt", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "clock", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "cdc_acm": [{"name": "board_cdc_acm_uart", "enabled": True}],
+        "pinctrl": ["pwm0"],
+        "pinctrl_states": {
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098765]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098765]},
+                },
+            ],
+        },
+        "supported": [
+            "ble",
+            "counter",
+            "gpio",
+            "netif:openthread",
+            "pwm",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["BLE", "IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x12000),
+            ("image-0", 0x12000, 0x75000),
+            ("image-1", 0x87000, 0x75000),
+            ("storage", 0xFC000, 0x4000),
         ],
     },
     "bt510/nrf52840": {
@@ -2785,6 +3822,135 @@ BOARDS = {
             ("storage", 0xDC000, 0x4000),
         ],
     },
+    "nrf52840dongle/nrf52840/bare": {
+        "name": "nRF52840 Dongle (nrf52840/bare)",
+        "variant": VARIANT_NRF52,
+        "console": "board_cdc_acm_uart",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "board_cdc_acm_uart", "enabled": True, "parent": "usbd"},
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi1", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": False}],
+        "watchdog": [{"name": "wdt", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "clock", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "cdc_acm": [{"name": "board_cdc_acm_uart", "enabled": True}],
+        "pinctrl": ["i2c0", "i2c1", "pwm0", "spi0", "spi1", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [201326618, 184549403]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c0_sleep",
+                    "groups": {"group1": [201326618, 184549403]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326622, 184549407]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326622, 184549407]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098760, 385876009, 402653196]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098760, 385876009, 402653196]},
+                },
+            ],
+            "spi0": [
+                {
+                    "name": "default",
+                    "node": "spi0_default",
+                    "groups": {"group1": [67108891, 83886106, 100663338]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi0_sleep",
+                    "groups": {"group1": [67108891, 83886106, 100663338]},
+                },
+            ],
+            "spi1": [
+                {
+                    "name": "default",
+                    "node": "spi1_default",
+                    "groups": {"group1": [67108895, 83886110, 100663341]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi1_sleep",
+                    "groups": {"group1": [67108895, 83886110, 100663341]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {
+                        "group1": [20, 33554449],
+                        "group2": [16777240, 50331670],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {
+                        "group1": [16777240, 33554449, 50331670],
+                        "group2": [20],
+                    },
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "ble",
+            "counter",
+            "gpio",
+            "netif:openthread",
+            "pwm",
+            "spi",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["BLE", "IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x12000),
+            ("image-0", 0x12000, 0x75000),
+            ("image-1", 0x87000, 0x75000),
+            ("storage", 0xFC000, 0x4000),
+        ],
+    },
     "nrf52840gmouse/nrf52840": {
         "name": "nRF52840 Gaming Mouse",
         "variant": VARIANT_NRF52,
@@ -3072,6 +4238,156 @@ BOARDS = {
             ("storage", 0xF8000, 0x8000),
         ],
     },
+    "nrf5340_audio_dk/nrf5340/cpuapp/ns": {
+        "name": "nRF5340 Audio DK (nrf5340/cpuapp/ns)",
+        "variant": VARIANT_NRF5340,
+        "console": "uart0",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "uart3", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi4", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [
+            {"name": "i2c1", "enabled": True},
+            {"name": "i2c0", "enabled": False},
+            {"name": "i2c2", "enabled": False},
+            {"name": "i2c3", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "oscillators", "enabled": True},
+            {"name": "clock", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "pinctrl": ["i2c1", "i2s0", "pwm0", "spi4", "uart0", "uart1"],
+        "pinctrl_states": {
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+            ],
+            "i2s0": [
+                {
+                    "name": "default",
+                    "node": "i2s0_default",
+                    "groups": {
+                        "group1": [318767116],
+                        "group2": [218103822, 251658256, 301989901, 285212687],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2s0_sleep",
+                    "groups": {
+                        "group1": [
+                            318767116,
+                            218103822,
+                            251658256,
+                            301989901,
+                            285212687,
+                        ],
+                    },
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098759, 385875993, 402653210]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098759, 385875993, 402653210]},
+                },
+            ],
+            "spi4": [
+                {
+                    "name": "default",
+                    "node": "spi4_default",
+                    "groups": {"group1": [67108872, 83886089], "group2": [100663306]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi4_sleep",
+                    "groups": {"group1": [67108872, 100663306, 83886089]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {
+                        "group1": [37, 33554471],
+                        "group2": [16777252, 50331686],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {
+                        "group1": [16777252, 33554471, 50331686],
+                        "group2": [37],
+                    },
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {
+                        "group1": [41, 33554475],
+                        "group2": [16777256, 50331690],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart1_sleep",
+                    "groups": {"group1": [41, 16777259, 33554472, 50331690]},
+                },
+            ],
+        },
+        "supported": ["i2c", "i2s", "pwm", "spi", "usb_device", "watchdog"],
+        "features": ["IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("image-0", 0x10000, 0x70000),
+            ("image-0-secure", 0x10000, 0x40000),
+            ("image-0-nonsecure", 0x50000, 0x30000),
+            ("image-1", 0x80000, 0x70000),
+            ("image-1-secure", 0x80000, 0x40000),
+            ("image-1-nonsecure", 0xC0000, 0x30000),
+            ("tfm-ps", 0xF0000, 0x4000),
+            ("tfm-its", 0xF4000, 0x2000),
+            ("tfm-otp", 0xF6000, 0x2000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
     "nrf5340bsim/nrf5340/cpuapp": {
         "name": "nRF5340 simulated boards (BabbleSim)",
         "variant": VARIANT_NRF5340,
@@ -3287,6 +4603,176 @@ BOARDS = {
             ("storage", 0xF8000, 0x8000),
         ],
     },
+    "nrf5340dk/nrf5340/cpuapp/ns": {
+        "name": "nRF5340 DK (nrf5340/cpuapp/ns)",
+        "variant": VARIANT_NRF5340,
+        "console": "uart0",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "uart3", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi4", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [
+            {"name": "i2c1", "enabled": True},
+            {"name": "i2c0", "enabled": False},
+            {"name": "i2c2", "enabled": False},
+            {"name": "i2c3", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "oscillators", "enabled": True},
+            {"name": "clock", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "pinctrl": ["i2c1", "pwm0", "qspi", "spi4", "uart0", "uart1"],
+        "pinctrl_states": {
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098780]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098780]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                            503316498,
+                        ],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                        ],
+                        "group2": [503316498],
+                    },
+                },
+            ],
+            "spi4": [
+                {
+                    "name": "default",
+                    "node": "spi4_default",
+                    "groups": {"group1": [67108911, 100663342, 83886125]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi4_sleep",
+                    "groups": {"group1": [67108911, 100663342, 83886125]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {
+                        "group1": [20, 33554451],
+                        "group2": [16777238, 50331669],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {
+                        "group1": [16777238, 33554451, 50331669],
+                        "group2": [20],
+                    },
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {
+                        "group1": [33, 33554443],
+                        "group2": [16777248, 50331658],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart1_sleep",
+                    "groups": {"group1": [33, 16777248, 33554443, 50331658]},
+                },
+            ],
+        },
+        "supported": [
+            "arduino_gpio",
+            "arduino_i2c",
+            "arduino_serial",
+            "arduino_spi",
+            "gpio",
+            "i2c",
+            "netif:openthread",
+            "pwm",
+            "spi",
+            "usb_device",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("image-0", 0x10000, 0x70000),
+            ("image-0-secure", 0x10000, 0x40000),
+            ("image-0-nonsecure", 0x50000, 0x30000),
+            ("image-1", 0x80000, 0x70000),
+            ("image-1-secure", 0x80000, 0x40000),
+            ("image-1-nonsecure", 0xC0000, 0x30000),
+            ("tfm-ps", 0xF0000, 0x4000),
+            ("tfm-its", 0xF4000, 0x2000),
+            ("tfm-otp", 0xF6000, 0x2000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
     "nrf54l15bsim/nrf54l15/cpuapp": {
         "name": "nRF54L15 simulated boards (BabbleSim)",
         "variant": VARIANT_NRF54L15,
@@ -3482,6 +4968,125 @@ BOARDS = {
             ("storage", 0x174000, 0x9000),
         ],
     },
+    "nrf54l15dk/nrf54l15/cpuapp/ns": {
+        "name": "nRF54L15 DK (nrf54l15/cpuapp/ns)",
+        "variant": VARIANT_NRF54L15,
+        "console": "uart20",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart20", "enabled": True, "parent": "global_peripherals"},
+            {"name": "uart00", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "spi": [
+            {"name": "spi00", "enabled": True, "parent": "global_peripherals"},
+            {"name": "spi20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "i2c": [
+            {"name": "i2c20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "watchdog": [{"name": "wdt31", "enabled": False, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio2", "enabled": True, "ngpios": 11},
+            {"name": "gpio1", "enabled": True, "ngpios": 17},
+            {"name": "gpio0", "enabled": True, "ngpios": 7},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct-v2"}],
+        "clocks": [
+            {"name": "pclk", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+            {"name": "hfpll", "enabled": True},
+            {"name": "clock", "enabled": True},
+        ],
+        "pinctrl": ["pwm20", "spi00", "spi22", "uart20", "uart30"],
+        "pinctrl_states": {
+            "pwm20": [
+                {
+                    "name": "default",
+                    "node": "pwm20_default",
+                    "groups": {"group1": [369098794]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm20_sleep",
+                    "groups": {"group1": [369098794]},
+                },
+            ],
+            "spi00": [
+                {
+                    "name": "default",
+                    "node": "spi00_default",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi00_sleep",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+            ],
+            "spi22": [
+                {
+                    "name": "default",
+                    "node": "spi22_default",
+                    "groups": {"group1": [67108907, 100663335, 83886118]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi22_sleep",
+                    "groups": {"group1": [67108907, 100663335, 83886118]},
+                },
+            ],
+            "uart20": [
+                {
+                    "name": "default",
+                    "node": "uart20_default",
+                    "groups": {
+                        "group1": [36, 33554470],
+                        "group2": [16777253, 50331687],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart20_sleep",
+                    "groups": {
+                        "group1": [16777253, 33554470, 50331687],
+                        "group2": [36],
+                    },
+                },
+            ],
+            "uart30": [
+                {
+                    "name": "default",
+                    "node": "uart30_default",
+                    "groups": {"group1": [0, 33554434], "group2": [16777217, 50331651]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart30_sleep",
+                    "groups": {"group1": [0, 16777217, 33554434, 50331651]},
+                },
+            ],
+        },
+        "supported": ["adc", "counter", "gpio", "i2c", "i2s", "pwm", "spi", "watchdog"],
+        "features": ["BLE", "IEEE802154"],
+        "partitions": [
+            ("image-0", 0x0, 0x80000),
+            ("tfm-ps", 0x80000, 0x4000),
+            ("tfm-its", 0x84000, 0x4000),
+            ("tfm-otp", 0x88000, 0x2000),
+            ("image-0-nonsecure", 0x8A000, 0xEB000),
+            ("storage", 0x175000, 0x8000),
+        ],
+    },
     "nrf54l15tag/nrf54l15/cpuapp": {
         "name": "nRF54L15 TAG",
         "variant": VARIANT_NRF54L15,
@@ -3569,6 +5174,82 @@ BOARDS = {
             ("image-0", 0x10000, 0xB2000),
             ("image-1", 0xC2000, 0xB2000),
             ("storage", 0x174000, 0x9000),
+        ],
+    },
+    "nrf54l15tag/nrf54l15/cpuapp/ns": {
+        "name": "nRF54L15 TAG (nrf54l15/cpuapp/ns)",
+        "variant": VARIANT_NRF54L15,
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart00", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "spi": [
+            {"name": "spi22", "enabled": True, "parent": "global_peripherals"},
+            {"name": "spi00", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "i2c": [
+            {"name": "i2c21", "enabled": True, "parent": "global_peripherals"},
+            {"name": "i2c20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "watchdog": [{"name": "wdt31", "enabled": False}],
+        "gpio": [
+            {"name": "gpio2", "enabled": True, "ngpios": 11},
+            {"name": "gpio1", "enabled": True, "ngpios": 17},
+            {"name": "gpio0", "enabled": True, "ngpios": 7},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct-v2"}],
+        "clocks": [
+            {"name": "pclk", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+            {"name": "hfpll", "enabled": True},
+            {"name": "clock", "enabled": True},
+        ],
+        "pinctrl": ["i2c21", "spi22"],
+        "pinctrl_states": {
+            "i2c21": [
+                {
+                    "name": "default",
+                    "node": "i2c21_default",
+                    "groups": {"group1": [201326636, 184549419]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c21_sleep",
+                    "groups": {"group1": [201326636, 184549419]},
+                },
+            ],
+            "spi22": [
+                {
+                    "name": "default",
+                    "node": "spi22_default",
+                    "groups": {"group1": [67108904, 83886118, 100663333]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi22_sleep",
+                    "groups": {"group1": [67108904, 83886118, 100663333]},
+                },
+            ],
+        },
+        "supported": ["adc", "counter", "gpio", "i2c", "i2s", "pwm", "spi", "watchdog"],
+        "features": ["BLE", "IEEE802154"],
+        "partitions": [
+            ("image-0", 0x0, 0x80000),
+            ("tfm-ps", 0x80000, 0x4000),
+            ("tfm-its", 0x84000, 0x4000),
+            ("tfm-otp", 0x88000, 0x2000),
+            ("image-0-nonsecure", 0x8A000, 0xEB000),
+            ("storage", 0x175000, 0x8000),
         ],
     },
     "nrf54lm20bsim/nrf54lm20a/cpuapp": {
@@ -3791,6 +5472,157 @@ BOARDS = {
             ("storage", 0x1F4000, 0x9000),
         ],
     },
+    "nrf54lm20dk/nrf54lm20a/cpuapp/ns": {
+        "name": "nRF54LM20 DK (nrf54lm20a/cpuapp/ns)",
+        "variant": VARIANT_NRF54LM20A,
+        "console": "uart20",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart20", "enabled": True, "parent": "global_peripherals"},
+            {"name": "uart00", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart23", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart24", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "spi": [
+            {"name": "spi00", "enabled": True, "parent": "global_peripherals"},
+            {"name": "spi20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi23", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi24", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "i2c": [
+            {"name": "i2c20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c23", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c24", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "watchdog": [{"name": "wdt31", "enabled": False, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio2", "enabled": True, "ngpios": 11},
+            {"name": "gpio1", "enabled": True, "ngpios": 32},
+            {"name": "gpio3", "enabled": True, "ngpios": 13},
+            {"name": "gpio0", "enabled": True, "ngpios": 10},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct-v2"}],
+        "clocks": [
+            {"name": "pclk", "enabled": True},
+            {"name": "pclk32m", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+            {"name": "hfpll", "enabled": True},
+            {"name": "aclk", "enabled": True},
+            {"name": "clock", "enabled": True},
+        ],
+        "pinctrl": ["pwm20", "pwm21", "spi00", "spi22", "uart20", "uart30"],
+        "pinctrl_states": {
+            "pwm20": [
+                {
+                    "name": "default",
+                    "node": "pwm20_default",
+                    "groups": {"group1": [369098809]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm20_sleep",
+                    "groups": {"group1": [369098809]},
+                },
+            ],
+            "pwm21": [
+                {
+                    "name": "default",
+                    "node": "pwm21_default",
+                    "groups": {"group1": [369098852]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm21_sleep",
+                    "groups": {"group1": [369098852]},
+                },
+            ],
+            "spi00": [
+                {
+                    "name": "default",
+                    "node": "spi00_default",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi00_sleep",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+            ],
+            "spi22": [
+                {
+                    "name": "default",
+                    "node": "spi22_default",
+                    "groups": {"group1": [67108963, 100663393, 83886176]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi22_sleep",
+                    "groups": {"group1": [67108963, 100663393, 83886176]},
+                },
+            ],
+            "uart20": [
+                {
+                    "name": "default",
+                    "node": "uart20_default",
+                    "groups": {
+                        "group1": [48, 33554482],
+                        "group2": [16777265, 50331699],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart20_sleep",
+                    "groups": {
+                        "group1": [16777265, 33554482, 50331699],
+                        "group2": [48],
+                    },
+                },
+            ],
+            "uart30": [
+                {
+                    "name": "default",
+                    "node": "uart30_default",
+                    "groups": {"group1": [6, 33554440], "group2": [16777223, 50331657]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart30_sleep",
+                    "groups": {"group1": [6, 16777223, 33554440, 50331657]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "counter",
+            "dmic",
+            "gpio",
+            "i2c",
+            "i2s",
+            "pwm",
+            "spi",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["BLE", "IEEE802154"],
+        "partitions": [
+            ("image-0", 0x0, 0x80000),
+            ("tfm-ps", 0x80000, 0x4000),
+            ("tfm-its", 0x84000, 0x4000),
+            ("tfm-otp", 0x88000, 0x2000),
+            ("image-0-nonsecure", 0x8A000, 0x16B000),
+            ("storage", 0x1F5000, 0x8000),
+        ],
+    },
     "nrf7002dk/nrf5340/cpuapp": {
         "name": "nRF7002 DK",
         "variant": VARIANT_NRF5340,
@@ -3958,6 +5790,523 @@ BOARDS = {
             ("mcuboot", 0x0, 0x10000),
             ("image-0", 0x10000, 0x74000),
             ("image-1", 0x84000, 0x74000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
+    "nrf7002dk/nrf5340/cpuapp/nrf7001": {
+        "name": "nRF7002 DK (nrf5340/cpuapp/nrf7001)",
+        "variant": VARIANT_NRF5340,
+        "console": "uart0",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "uart3", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi4", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [
+            {"name": "i2c1", "enabled": True},
+            {"name": "i2c0", "enabled": False},
+            {"name": "i2c2", "enabled": False},
+            {"name": "i2c3", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "oscillators", "enabled": True},
+            {"name": "clock", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "pinctrl": ["i2c1", "pwm0", "qspi", "spi3", "spi4", "uart0", "uart1"],
+        "pinctrl_states": {
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098790]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098790]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                        ],
+                        "group2": [503316498],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                        ],
+                        "group2": [503316498],
+                    },
+                },
+            ],
+            "spi3": [
+                {
+                    "name": "default",
+                    "node": "spi3_default",
+                    "groups": {"group1": [67108911, 100663342, 83886125]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi3_sleep",
+                    "groups": {"group1": [67108911, 100663342, 83886125]},
+                },
+            ],
+            "spi4": [
+                {
+                    "name": "default",
+                    "node": "spi4_default",
+                    "groups": {"group1": [67108872, 100663306, 83886089]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi4_sleep",
+                    "groups": {"group1": [67108872, 100663306, 83886089]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {
+                        "group1": [20, 33554451],
+                        "group2": [16777238, 50331669],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {
+                        "group1": [16777238, 33554451, 50331669],
+                        "group2": [20],
+                    },
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {"group1": [33], "group2": [16777248]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart1_sleep",
+                    "groups": {"group1": [33, 16777248]},
+                },
+            ],
+        },
+        "supported": [
+            "gpio",
+            "i2c",
+            "i2s",
+            "netif:openthread",
+            "pwm",
+            "usb_device",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["IEEE802154", "NFC", "USB", "WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("image-0", 0x10000, 0x74000),
+            ("image-1", 0x84000, 0x74000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
+    "nrf7002dk/nrf5340/cpuapp/nrf7001/ns": {
+        "name": "nRF7002 DK (nrf5340/cpuapp/nrf7001/ns)",
+        "variant": VARIANT_NRF5340,
+        "console": "uart0",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "uart3", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi4", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [
+            {"name": "i2c1", "enabled": True},
+            {"name": "i2c0", "enabled": False},
+            {"name": "i2c2", "enabled": False},
+            {"name": "i2c3", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "oscillators", "enabled": True},
+            {"name": "clock", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "pinctrl": ["i2c1", "pwm0", "qspi", "spi3", "spi4", "uart0", "uart1"],
+        "pinctrl_states": {
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098790]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098790]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                        ],
+                        "group2": [503316498],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                        ],
+                        "group2": [503316498],
+                    },
+                },
+            ],
+            "spi3": [
+                {
+                    "name": "default",
+                    "node": "spi3_default",
+                    "groups": {"group1": [67108911, 100663342, 83886125]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi3_sleep",
+                    "groups": {"group1": [67108911, 100663342, 83886125]},
+                },
+            ],
+            "spi4": [
+                {
+                    "name": "default",
+                    "node": "spi4_default",
+                    "groups": {"group1": [67108872, 100663306, 83886089]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi4_sleep",
+                    "groups": {"group1": [67108872, 100663306, 83886089]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {
+                        "group1": [20, 33554451],
+                        "group2": [16777238, 50331669],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {
+                        "group1": [16777238, 33554451, 50331669],
+                        "group2": [20],
+                    },
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {"group1": [33], "group2": [16777248]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart1_sleep",
+                    "groups": {"group1": [33, 16777248]},
+                },
+            ],
+        },
+        "supported": [
+            "gpio",
+            "i2c",
+            "netif:openthread",
+            "pwm",
+            "usb_device",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["IEEE802154", "NFC", "USB", "WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("image-0", 0x10000, 0x70000),
+            ("image-0-secure", 0x10000, 0x40000),
+            ("image-0-nonsecure", 0x50000, 0x30000),
+            ("image-1", 0x80000, 0x70000),
+            ("image-1-secure", 0x80000, 0x40000),
+            ("image-1-nonsecure", 0xC0000, 0x30000),
+            ("tfm-ps", 0xF0000, 0x4000),
+            ("tfm-its", 0xF4000, 0x2000),
+            ("tfm-otp", 0xF6000, 0x2000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
+    "nrf7002dk/nrf5340/cpuapp/ns": {
+        "name": "nRF7002 DK (nrf5340/cpuapp/ns)",
+        "variant": VARIANT_NRF5340,
+        "console": "uart0",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "uart3", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi4", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [
+            {"name": "i2c1", "enabled": True},
+            {"name": "i2c0", "enabled": False},
+            {"name": "i2c2", "enabled": False},
+            {"name": "i2c3", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "oscillators", "enabled": True},
+            {"name": "clock", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "pinctrl": ["i2c1", "pwm0", "qspi", "spi3", "spi4", "uart0", "uart1"],
+        "pinctrl_states": {
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098790]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098790]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                        ],
+                        "group2": [503316498],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                        ],
+                        "group2": [503316498],
+                    },
+                },
+            ],
+            "spi3": [
+                {
+                    "name": "default",
+                    "node": "spi3_default",
+                    "groups": {"group1": [67108911, 100663342, 83886125]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi3_sleep",
+                    "groups": {"group1": [67108911, 100663342, 83886125]},
+                },
+            ],
+            "spi4": [
+                {
+                    "name": "default",
+                    "node": "spi4_default",
+                    "groups": {"group1": [67108872, 100663306, 83886089]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi4_sleep",
+                    "groups": {"group1": [67108872, 100663306, 83886089]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {
+                        "group1": [20, 33554451],
+                        "group2": [16777238, 50331669],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {
+                        "group1": [16777238, 33554451, 50331669],
+                        "group2": [20],
+                    },
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {"group1": [33], "group2": [16777248]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart1_sleep",
+                    "groups": {"group1": [33, 16777248]},
+                },
+            ],
+        },
+        "supported": [
+            "gpio",
+            "i2c",
+            "netif:openthread",
+            "pwm",
+            "usb_device",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["IEEE802154", "NFC", "USB", "WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("image-0", 0x10000, 0x70000),
+            ("image-0-secure", 0x10000, 0x40000),
+            ("image-0-nonsecure", 0x50000, 0x30000),
+            ("image-1", 0x80000, 0x70000),
+            ("image-1-secure", 0x80000, 0x40000),
+            ("image-1-nonsecure", 0xC0000, 0x30000),
+            ("tfm-ps", 0xF0000, 0x4000),
+            ("tfm-its", 0xF4000, 0x2000),
+            ("tfm-otp", 0xF6000, 0x2000),
             ("storage", 0xF8000, 0x8000),
         ],
     },
@@ -5281,6 +7630,107 @@ BOARDS = {
             ("storage", 0x174000, 0x9000),
         ],
     },
+    "panb611evb/nrf54l15/cpuapp/ns": {
+        "name": "PAN B611 Evaluation Board (nrf54l15/cpuapp/ns)",
+        "variant": VARIANT_NRF54L15,
+        "console": "uart30",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart30", "enabled": True, "parent": "global_peripherals"},
+            {"name": "uart00", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart22", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "spi": [
+            {"name": "spi00", "enabled": True, "parent": "global_peripherals"},
+            {"name": "spi20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "i2c": [
+            {"name": "i2c20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "watchdog": [{"name": "wdt31", "enabled": False, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio2", "enabled": True, "ngpios": 11},
+            {"name": "gpio1", "enabled": True, "ngpios": 17},
+            {"name": "gpio0", "enabled": True, "ngpios": 7},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct-v2"}],
+        "clocks": [
+            {"name": "pclk", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+            {"name": "hfpll", "enabled": True},
+            {"name": "clock", "enabled": True},
+        ],
+        "pinctrl": ["pwm20", "spi00", "uart20", "uart30"],
+        "pinctrl_states": {
+            "pwm20": [
+                {
+                    "name": "default",
+                    "node": "pwm20_default",
+                    "groups": {"group1": [369098794]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm20_sleep",
+                    "groups": {"group1": [369098794]},
+                },
+            ],
+            "spi00": [
+                {
+                    "name": "default",
+                    "node": "spi00_default",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi00_sleep",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+            ],
+            "uart20": [
+                {
+                    "name": "default",
+                    "node": "uart20_default",
+                    "groups": {"group1": [36], "group2": [16777253]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart20_sleep",
+                    "groups": {"group1": [36, 16777253]},
+                },
+            ],
+            "uart30": [
+                {
+                    "name": "default",
+                    "node": "uart30_default",
+                    "groups": {"group1": [1, 33554435], "group2": [16777218, 50331652]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart30_sleep",
+                    "groups": {"group1": [1, 16777218, 33554435, 50331652]},
+                },
+            ],
+        },
+        "supported": ["adc", "adc", "counter", "gpio", "i2c", "i2s", "spi", "watchdog"],
+        "features": ["BLE", "IEEE802154"],
+        "partitions": [
+            ("image-0", 0x0, 0x80000),
+            ("tfm-ps", 0x80000, 0x4000),
+            ("tfm-its", 0x84000, 0x4000),
+            ("tfm-otp", 0x88000, 0x2000),
+            ("image-0-nonsecure", 0x8A000, 0xEB000),
+            ("storage", 0x175000, 0x8000),
+        ],
+    },
     "particle_argon/nrf52840": {
         "name": "Argon",
         "variant": VARIANT_NRF52,
@@ -5834,6 +8284,117 @@ BOARDS = {
             ("storage", 0xF8000, 0x8000),
         ],
     },
+    "promicro_nrf52840/nrf52840/uf2": {
+        "name": "Pro Micro nRF52840 (nrf52840/uf2)",
+        "variant": VARIANT_NRF52,
+        "console": "board_cdc_acm_uart",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "board_cdc_acm_uart", "enabled": True, "parent": "usbd"},
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi2", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": True}],
+        "watchdog": [{"name": "wdt", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "clock", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "cdc_acm": [{"name": "board_cdc_acm_uart", "enabled": True}],
+        "pinctrl": ["i2c0", "i2c1", "pwm0", "spi2", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [201326624, 184549387]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c0_sleep",
+                    "groups": {"group1": [201326624, 184549387]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326628, 184549414]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326628, 184549414]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098767]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098767]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spi2_default",
+                    "groups": {"group1": [67108897, 83886114, 100663335]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi2_sleep",
+                    "groups": {"group1": [67108897, 83886114, 100663335]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [9, 16777226]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [9, 16777226]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "ble",
+            "counter",
+            "gpio",
+            "netif:openthread",
+            "pwm",
+            "spi",
+            "usbd",
+            "watchdog",
+        ],
+        "features": ["BLE", "IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("SoftDevice", 0x0, 0x26000),
+            ("Application", 0x26000, 0xC6000),
+            ("Storage", 0xEC000, 0x8000),
+            ("UF2", 0xF4000, 0xC000),
+        ],
+    },
     "quill_nrf52840_mesh/nrf52840": {
         "name": "Quill nRF52840 Mesh",
         "variant": VARIANT_NRF52,
@@ -6316,6 +8877,110 @@ BOARDS = {
             ("image-0", 0x10000, 0xB2000),
             ("image-1", 0xC2000, 0xB2000),
             ("storage", 0x174000, 0x9000),
+        ],
+    },
+    "raytac_an54lq_db_15/nrf54l15/cpuapp/ns": {
+        "name": "AN54LQ-DB-15 (nrf54l15/cpuapp/ns)",
+        "variant": VARIANT_NRF54L15,
+        "console": "uart20",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart20", "enabled": True, "parent": "global_peripherals"},
+            {"name": "uart00", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "spi": [
+            {"name": "spi00", "enabled": True, "parent": "global_peripherals"},
+            {"name": "spi20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "i2c": [
+            {"name": "i2c20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "watchdog": [{"name": "wdt31", "enabled": False, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio2", "enabled": True, "ngpios": 11},
+            {"name": "gpio1", "enabled": True, "ngpios": 17},
+            {"name": "gpio0", "enabled": True, "ngpios": 7},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct-v2"}],
+        "clocks": [
+            {"name": "pclk", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+            {"name": "hfpll", "enabled": True},
+            {"name": "clock", "enabled": True},
+        ],
+        "pinctrl": ["pwm20", "spi00", "uart20", "uart30"],
+        "pinctrl_states": {
+            "pwm20": [
+                {
+                    "name": "default",
+                    "node": "pwm20_default",
+                    "groups": {"group1": [369098794]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm20_sleep",
+                    "groups": {"group1": [369098794]},
+                },
+            ],
+            "spi00": [
+                {
+                    "name": "default",
+                    "node": "spi00_default",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi00_sleep",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+            ],
+            "uart20": [
+                {
+                    "name": "default",
+                    "node": "uart20_default",
+                    "groups": {
+                        "group1": [36, 33554470],
+                        "group2": [16777253, 50331687],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart20_sleep",
+                    "groups": {"group1": [36, 16777253, 33554470, 50331687]},
+                },
+            ],
+            "uart30": [
+                {
+                    "name": "default",
+                    "node": "uart30_default",
+                    "groups": {"group1": [0, 33554434], "group2": [16777217, 50331651]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart30_sleep",
+                    "groups": {"group1": [0, 16777217, 33554434, 50331651]},
+                },
+            ],
+        },
+        "supported": ["adc", "adc", "counter", "gpio", "i2c", "i2s", "spi", "watchdog"],
+        "features": ["BLE", "IEEE802154"],
+        "partitions": [
+            ("image-0", 0x0, 0x80000),
+            ("tfm-ps", 0x80000, 0x4000),
+            ("tfm-its", 0x84000, 0x4000),
+            ("tfm-otp", 0x88000, 0x2000),
+            ("image-0-nonsecure", 0x8A000, 0xEB000),
+            ("storage", 0x175000, 0x8000),
         ],
     },
     "raytac_an7002q_db/nrf5340/cpuapp": {
@@ -6925,6 +9590,188 @@ BOARDS = {
             ("storage", 0xF8000, 0x8000),
         ],
     },
+    "raytac_mdbt53_db_40/nrf5340/cpuapp/ns": {
+        "name": "MDBT53-DB-40 (nrf5340/cpuapp/ns)",
+        "variant": VARIANT_NRF5340,
+        "console": "uart0",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "uart3", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi2", "enabled": True},
+            {"name": "spi3", "enabled": True},
+            {"name": "spi4", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+        ],
+        "i2c": [
+            {"name": "i2c1", "enabled": True},
+            {"name": "i2c0", "enabled": False},
+            {"name": "i2c2", "enabled": False},
+            {"name": "i2c3", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "oscillators", "enabled": True},
+            {"name": "clock", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "pinctrl": ["i2c1", "pwm0", "qspi", "spi2", "spi3", "spi4", "uart0", "uart1"],
+        "pinctrl_states": {
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098780]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098780]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                            503316498,
+                        ],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                            503316498,
+                        ],
+                    },
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spi2_default",
+                    "groups": {"group1": [100663322, 83886107, 67108892]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi2_sleep",
+                    "groups": {"group1": [100663322, 83886107, 67108892]},
+                },
+            ],
+            "spi3": [
+                {
+                    "name": "default",
+                    "node": "spi3_default",
+                    "groups": {"group1": [67108910, 100663343, 83886125]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi3_sleep",
+                    "groups": {"group1": [67108910, 100663343, 83886125]},
+                },
+            ],
+            "spi4": [
+                {
+                    "name": "default",
+                    "node": "spi4_default",
+                    "groups": {"group1": [100663306, 83886089, 67108872]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi4_sleep",
+                    "groups": {"group1": [100663306, 83886089, 67108872]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [20, 16777238, 33554451, 50331669]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [20, 16777238, 33554451, 50331669]},
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {"group1": [33, 16777248, 33554478, 50331695]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart1_sleep",
+                    "groups": {"group1": [33, 16777248, 33554478, 50331695]},
+                },
+            ],
+        },
+        "supported": [
+            "counter",
+            "gpio",
+            "i2c",
+            "netif:openthread",
+            "pwm",
+            "spi",
+            "uart",
+            "usb_device",
+            "watchdog",
+        ],
+        "features": ["IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("image-0", 0x10000, 0x70000),
+            ("image-0-secure", 0x10000, 0x40000),
+            ("image-0-nonsecure", 0x50000, 0x30000),
+            ("image-1", 0x80000, 0x70000),
+            ("image-1-secure", 0x80000, 0x40000),
+            ("image-1-nonsecure", 0xC0000, 0x30000),
+            ("tfm-ps", 0xF0000, 0x4000),
+            ("tfm-its", 0xF4000, 0x2000),
+            ("tfm-otp", 0xF6000, 0x2000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
     "raytac_mdbt53v_db_40/nrf5340/cpuapp": {
         "name": "MDBT53V-DB-40",
         "variant": VARIANT_NRF5340,
@@ -7074,6 +9921,154 @@ BOARDS = {
             ("mcuboot", 0x0, 0x10000),
             ("image-0", 0x10000, 0x74000),
             ("image-1", 0x84000, 0x74000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
+    "raytac_mdbt53v_db_40/nrf5340/cpuapp/ns": {
+        "name": "MDBT53V-DB-40 (nrf5340/cpuapp/ns)",
+        "variant": VARIANT_NRF5340,
+        "console": "uart0",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "uart3", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi4", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi2", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [
+            {"name": "i2c1", "enabled": True},
+            {"name": "i2c0", "enabled": False},
+            {"name": "i2c2", "enabled": False},
+            {"name": "i2c3", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "oscillators", "enabled": True},
+            {"name": "clock", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "pinctrl": ["i2c1", "pwm0", "qspi", "spi4", "uart0", "uart1"],
+        "pinctrl_states": {
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098780]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098780]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                            503316498,
+                        ],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539281,
+                            520093709,
+                            536870926,
+                            553648143,
+                            570425360,
+                            503316498,
+                        ],
+                    },
+                },
+            ],
+            "spi4": [
+                {
+                    "name": "default",
+                    "node": "spi4_default",
+                    "groups": {"group1": [67108872, 100663306, 83886089]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi4_sleep",
+                    "groups": {"group1": [67108872, 100663306, 83886089]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [31, 16777259, 33554477, 50331692]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [31, 16777259, 33554477, 50331692]},
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {"group1": [5, 16777220, 33554466, 50331683]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart1_sleep",
+                    "groups": {"group1": [5, 16777220, 33554466, 50331683]},
+                },
+            ],
+        },
+        "supported": ["gpio", "i2c", "netif:openthread", "pwm", "watchdog"],
+        "features": ["IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("image-0", 0x10000, 0x70000),
+            ("image-0-secure", 0x10000, 0x40000),
+            ("image-0-nonsecure", 0x50000, 0x30000),
+            ("image-1", 0x80000, 0x70000),
+            ("image-1-secure", 0x80000, 0x40000),
+            ("image-1-nonsecure", 0xC0000, 0x30000),
+            ("tfm-ps", 0xF0000, 0x4000),
+            ("tfm-its", 0xF4000, 0x2000),
+            ("tfm-otp", 0xF6000, 0x2000),
             ("storage", 0xF8000, 0x8000),
         ],
     },
@@ -7350,6 +10345,156 @@ BOARDS = {
             ("mcuboot", 0x0, 0x10000),
             ("image-0", 0x10000, 0x74000),
             ("image-1", 0x84000, 0x74000),
+            ("storage", 0xF8000, 0x8000),
+        ],
+    },
+    "thingy53/nrf5340/cpuapp/ns": {
+        "name": "Thingy:53 (nrf5340/cpuapp/ns)",
+        "variant": VARIANT_NRF5340,
+        "console": "board_cdc_acm_uart",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "board_cdc_acm_uart", "enabled": True, "parent": "usbd"},
+            {"name": "uart0", "enabled": False},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "uart3", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi3", "enabled": True},
+            {"name": "spi4", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi2", "enabled": False},
+        ],
+        "i2c": [
+            {"name": "i2c1", "enabled": True},
+            {"name": "i2c0", "enabled": False},
+            {"name": "i2c2", "enabled": False},
+            {"name": "i2c3", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "oscillators", "enabled": True},
+            {"name": "clock", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "cdc_acm": [{"name": "board_cdc_acm_uart", "enabled": True}],
+        "pinctrl": ["i2c1", "pwm0", "pwm1", "qspi", "spi3", "spi4", "uart0"],
+        "pinctrl_states": {
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326626, 184549411]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098792, 385876006, 402653223]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098792, 385876006, 402653223]},
+                },
+            ],
+            "pwm1": [
+                {
+                    "name": "default",
+                    "node": "pwm1_default",
+                    "groups": {"group1": [369098799]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm1_sleep",
+                    "groups": {"group1": [369098799]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {"group1": [486539281, 520093709, 536870926, 503316498]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [486539281, 520093709, 536870926],
+                        "group2": [503316498],
+                    },
+                },
+            ],
+            "spi3": [
+                {
+                    "name": "default",
+                    "node": "spi3_default",
+                    "groups": {"group1": [67108893, 83886108, 100663322]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi3_sleep",
+                    "groups": {"group1": [67108893, 83886108, 100663322]},
+                },
+            ],
+            "spi4": [
+                {
+                    "name": "default",
+                    "node": "spi4_default",
+                    "groups": {"group1": [67108869, 83886089, 100663306]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi4_sleep",
+                    "groups": {"group1": [67108869, 83886089, 100663306]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [12, 16777227, 33554442, 50331657]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {
+                        "group1": [16777227, 33554442, 50331657],
+                        "group2": [12],
+                    },
+                },
+            ],
+        },
+        "supported": ["gpio", "i2c", "netif:openthread", "pwm", "usbd", "watchdog"],
+        "features": ["IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("image-0", 0x10000, 0x70000),
+            ("image-0-secure", 0x10000, 0x40000),
+            ("image-0-nonsecure", 0x50000, 0x30000),
+            ("image-1", 0x80000, 0x70000),
+            ("image-1-secure", 0x80000, 0x40000),
+            ("image-1-nonsecure", 0xC0000, 0x30000),
+            ("tfm-ps", 0xF0000, 0x4000),
+            ("tfm-its", 0xF4000, 0x2000),
+            ("tfm-otp", 0xF6000, 0x2000),
             ("storage", 0xF8000, 0x8000),
         ],
     },
@@ -8316,6 +11461,113 @@ BOARDS = {
             ("storage", 0x174000, 0x9000),
         ],
     },
+    "ubx_evknorab2/nrf54l15/cpuapp/ns": {
+        "name": "EVK-NORA-B2 (nrf54l15/cpuapp/ns)",
+        "variant": VARIANT_NRF54L15,
+        "console": "uart20",
+        "entropy": "psa_rng",
+        "uart": [
+            {"name": "uart20", "enabled": True, "parent": "global_peripherals"},
+            {"name": "uart00", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "uart30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "spi": [
+            {"name": "spi00", "enabled": True, "parent": "global_peripherals"},
+            {"name": "spi20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "spi30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "i2c": [
+            {"name": "i2c20", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c21", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c22", "enabled": False, "parent": "global_peripherals"},
+            {"name": "i2c30", "enabled": False, "parent": "global_peripherals"},
+        ],
+        "watchdog": [{"name": "wdt31", "enabled": False, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio2", "enabled": True, "ngpios": 11},
+            {"name": "gpio1", "enabled": True, "ngpios": 17},
+            {"name": "gpio0", "enabled": True, "ngpios": 7},
+        ],
+        "nfct": [{"name": "nfct", "enabled": True, "compat": "nordic,nrf-nfct-v2"}],
+        "clocks": [
+            {"name": "pclk", "enabled": True},
+            {"name": "lfxo", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+            {"name": "hfpll", "enabled": True},
+            {"name": "clock", "enabled": True},
+        ],
+        "pinctrl": ["pwm20", "spi00", "uart20", "uart30"],
+        "pinctrl_states": {
+            "pwm20": [
+                {
+                    "name": "default",
+                    "node": "pwm20_default",
+                    "groups": {"group1": [369098794]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm20_sleep",
+                    "groups": {"group1": [369098794]},
+                },
+            ],
+            "spi00": [
+                {
+                    "name": "default",
+                    "node": "spi00_default",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi00_sleep",
+                    "groups": {"group1": [67108929, 83886146, 100663364]},
+                },
+            ],
+            "uart20": [
+                {
+                    "name": "default",
+                    "node": "uart20_default",
+                    "groups": {
+                        "group1": [36, 33554470],
+                        "group2": [16777253, 50331687],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart20_sleep",
+                    "groups": {
+                        "group1": [16777253, 33554470, 50331687],
+                        "group2": [36],
+                    },
+                },
+            ],
+            "uart30": [
+                {
+                    "name": "default",
+                    "node": "uart30_default",
+                    "groups": {"group1": [0, 33554434], "group2": [16777217, 50331651]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart30_sleep",
+                    "groups": {"group1": [0, 16777217, 33554434, 50331651]},
+                },
+            ],
+        },
+        "supported": ["adc", "counter", "gpio", "i2c", "i2s", "pwm", "spi", "watchdog"],
+        "features": ["BLE", "IEEE802154"],
+        "partitions": [
+            ("image-0", 0x0, 0x80000),
+            ("tfm-ps", 0x80000, 0x4000),
+            ("tfm-its", 0x84000, 0x4000),
+            ("tfm-otp", 0x88000, 0x2000),
+            ("image-0-nonsecure", 0x8A000, 0xEB000),
+            ("storage", 0x175000, 0x8000),
+        ],
+    },
     "we_proteus3ev/nrf52840": {
         "name": "Proteus-III-EV",
         "variant": VARIANT_NRF52,
@@ -8507,6 +11759,166 @@ BOARDS = {
                     "name": "sleep",
                     "node": "i2c1_sleep",
                     "groups": {"group1": [201326596, 184549381]},
+                },
+            ],
+            "pwm0": [
+                {
+                    "name": "default",
+                    "node": "pwm0_default",
+                    "groups": {"group1": [369098769]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pwm0_sleep",
+                    "groups": {"group1": [369098769]},
+                },
+            ],
+            "qspi": [
+                {
+                    "name": "default",
+                    "node": "qspi_default",
+                    "groups": {
+                        "group1": [
+                            486539285,
+                            520093716,
+                            536870936,
+                            553648150,
+                            570425367,
+                            503316505,
+                        ],
+                    },
+                },
+                {
+                    "name": "sleep",
+                    "node": "qspi_sleep",
+                    "groups": {
+                        "group1": [
+                            486539285,
+                            520093716,
+                            536870936,
+                            553648150,
+                            570425367,
+                        ],
+                        "group2": [503316505],
+                    },
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spi2_default",
+                    "groups": {"group1": [67108909, 83886127, 100663342]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "spi2_sleep",
+                    "groups": {"group1": [67108909, 83886127, 100663342]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [43], "group2": [16777260]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "uart0_sleep",
+                    "groups": {"group1": [43, 16777260]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "ble",
+            "counter",
+            "gpio",
+            "i2c",
+            "i2s",
+            "netif:openthread",
+            "pwm",
+            "spi",
+            "usbd",
+            "watchdog",
+            "xiao_adc",
+            "xiao_gpio",
+            "xiao_i2c",
+            "xiao_serial",
+            "xiao_spi",
+        ],
+        "features": ["BLE", "IEEE802154", "NFC", "USB"],
+        "partitions": [
+            ("SoftDevice", 0x0, 0x27000),
+            ("Application", 0x27000, 0xC5000),
+            ("Storage", 0xEC000, 0x8000),
+            ("UF2", 0xF4000, 0xC000),
+        ],
+    },
+    "xiao_ble/nrf52840/sense": {
+        "name": "XIAO BLE (Sense) (nrf52840/sense)",
+        "variant": VARIANT_NRF52,
+        "console": "board_cdc_acm_uart",
+        "entropy": "cryptocell",
+        "uart": [
+            {"name": "board_cdc_acm_uart", "enabled": True, "parent": "usbd"},
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "spi2", "enabled": True},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+            {"name": "spi3", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": True}],
+        "watchdog": [{"name": "wdt", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 16},
+        ],
+        "nfct": [{"name": "nfct", "enabled": False, "compat": "nordic,nrf-nfct"}],
+        "clocks": [
+            {"name": "clock", "enabled": True},
+            {"name": "hfxo", "enabled": True},
+        ],
+        "uicr": [{"name": "uicr", "enabled": True}],
+        "cdc_acm": [{"name": "board_cdc_acm_uart", "enabled": True}],
+        "pinctrl": ["i2c0", "i2c1", "pdm0", "pwm0", "qspi", "spi2", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [201326599, 184549403]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c0_sleep",
+                    "groups": {"group1": [201326599, 184549403]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [201326596, 184549381]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "i2c1_sleep",
+                    "groups": {"group1": [201326596, 184549381]},
+                },
+            ],
+            "pdm0": [
+                {
+                    "name": "default",
+                    "node": "pdm0_default",
+                    "groups": {"group1": [335544352, 352321552]},
+                },
+                {
+                    "name": "sleep",
+                    "node": "pdm0_sleep",
+                    "groups": {"group1": [335544352, 352321552]},
                 },
             ],
             "pwm0": [

@@ -1317,6 +1317,118 @@ BOARDS = {
             ("coredump", 0x3FF000, 0x1000),
         ],
     },
+    "esp32_devkitc/esp32/procpu/qemu": {
+        "name": "ESP32-DevKitC (esp32/procpu/qemu)",
+        "variant": VARIANT_ESP32,
+        "console": "uart0",
+        "entropy": "trng0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+        ],
+        "spi": [{"name": "spi2", "enabled": False}, {"name": "spi3", "enabled": False}],
+        "i2c": [{"name": "i2c0", "enabled": False}, {"name": "i2c1", "enabled": False}],
+        "can": [{"name": "twai", "enabled": False}],
+        "watchdog": [
+            {"name": "wdt0", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 8},
+        ],
+        "rng": [{"name": "trng0", "enabled": True}],
+        "clocks": [{"name": "clock", "enabled": True}],
+        "pinctrl": ["i2c0", "i2s0", "i2s1", "spi2", "spi3", "uart0", "uart1", "uart2"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [984981, 952150]},
+                },
+            ],
+            "i2s0": [
+                {
+                    "name": "default",
+                    "node": "i2s0_default",
+                    "groups": {"group1": [820833, 755168, 5373913, 16754385]},
+                },
+            ],
+            "i2s1": [
+                {
+                    "name": "default",
+                    "node": "i2s1_default",
+                    "groups": {"group1": [853637, 787986, 6225875, 16756043]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spim2_default",
+                    "groups": {
+                        "group1": [16745036, 294862, 393167],
+                        "group2": [360397],
+                    },
+                },
+            ],
+            "spi3": [
+                {
+                    "name": "default",
+                    "node": "spim3_default",
+                    "groups": {
+                        "group1": [16748563, 2097106, 2260933],
+                        "group2": [2162647],
+                    },
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [491457], "group2": [16745347]},
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {"group1": [589770], "group2": [16745545]},
+                },
+            ],
+            "uart2": [
+                {
+                    "name": "default",
+                    "node": "uart2_default",
+                    "groups": {"group1": [6520785], "group2": [16757136]},
+                },
+            ],
+        },
+        "pm_states": True,
+        "supported": [
+            "counter",
+            "crypto",
+            "entropy",
+            "nvs",
+            "retained_mem",
+            "uart",
+            "watchdog",
+        ],
+        "features": ["WiFi"],
+        "partitions": [
+            ("mcuboot", 0x1000, 0xF000),
+            ("sys", 0x10000, 0x10000),
+            ("image-0", 0x20000, 0x150000),
+            ("image-1", 0x170000, 0x150000),
+            ("image-0-appcpu", 0x2C0000, 0x70000),
+            ("image-1-appcpu", 0x330000, 0x70000),
+            ("image-0-lpcore", 0x3A0000, 0x8000),
+            ("image-1-lpcore", 0x3A8000, 0x8000),
+            ("storage", 0x3B0000, 0x30000),
+            ("coredump", 0x3FF000, 0x1000),
+        ],
+    },
     "esp32_ethernet_kit/esp32/procpu": {
         "name": "ESP32-Ethernet-Kit",
         "variant": VARIANT_ESP32,
@@ -1576,6 +1688,90 @@ BOARDS = {
             ("coredump", 0x3FF000, 0x1000),
         ],
     },
+    "esp32c3_devkitc/esp32c3/qemu": {
+        "name": "ESP32-C3-DevKitC (esp32c3/qemu)",
+        "variant": VARIANT_ESP32C3,
+        "console": "uart0",
+        "entropy": "trng0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "usb_serial", "enabled": False},
+        ],
+        "spi": [{"name": "spi2", "enabled": False}],
+        "i2c": [{"name": "i2c0", "enabled": False}],
+        "can": [{"name": "twai", "enabled": False}],
+        "watchdog": [
+            {"name": "xt_wdt", "enabled": False},
+            {"name": "wdt0", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [{"name": "gpio0", "enabled": True, "ngpios": 26}],
+        "rng": [{"name": "trng0", "enabled": True}],
+        "clocks": [{"name": "clock", "enabled": True}],
+        "pinctrl": ["i2c0", "i2s", "spi2", "twai", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [1772929, 1740099]},
+                },
+            ],
+            "i2s": [
+                {
+                    "name": "default",
+                    "node": "i2s_default",
+                    "groups": {"group1": [394003, 459654, 426823, 524232, 16745426]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spim2_default",
+                    "groups": {
+                        "group1": [16748546, 2097094, 2260938],
+                        "group2": [2162631],
+                    },
+                },
+            ],
+            "twai": [
+                {
+                    "name": "default",
+                    "node": "twai_default",
+                    "groups": {"group1": [2457540, 16749189]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [229333], "group2": [16744852]},
+                },
+            ],
+        },
+        "pm_states": True,
+        "supported": [
+            "counter",
+            "crypto",
+            "entropy",
+            "nvs",
+            "retained_mem",
+            "uart",
+            "watchdog",
+        ],
+        "features": ["WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("sys", 0x10000, 0x10000),
+            ("image-0", 0x20000, 0x1C0000),
+            ("image-1", 0x1E0000, 0x1C0000),
+            ("image-0-lpcore", 0x3A0000, 0x8000),
+            ("image-1-lpcore", 0x3A8000, 0x8000),
+            ("storage", 0x3B0000, 0x30000),
+            ("coredump", 0x3FF000, 0x1000),
+        ],
+    },
     "esp32c3_devkitm/esp32c3": {
         "name": "ESP32-C3-DevKitM",
         "variant": VARIANT_ESP32C3,
@@ -1756,6 +1952,86 @@ BOARDS = {
             {"name": "uart0", "enabled": True},
             {"name": "uart1", "enabled": False},
             {"name": "usb_serial", "enabled": False},
+        ],
+        "spi": [{"name": "spi2", "enabled": True}],
+        "i2c": [{"name": "i2c0", "enabled": True}],
+        "can": [{"name": "twai", "enabled": False}],
+        "watchdog": [
+            {"name": "xt_wdt", "enabled": False},
+            {"name": "wdt0", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [{"name": "gpio0", "enabled": True, "ngpios": 26}],
+        "rng": [{"name": "trng0", "enabled": True}],
+        "clocks": [{"name": "clock", "enabled": True}],
+        "pinctrl": ["i2c0", "spi2", "twai", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [1772932, 1740101]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spim2_default",
+                    "groups": {
+                        "group1": [16748554, 2097090, 2260935],
+                        "group2": [2162627],
+                    },
+                },
+            ],
+            "twai": [
+                {
+                    "name": "default",
+                    "node": "twai_default",
+                    "groups": {"group1": [2457548, 16749197]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [229333], "group2": [16744852]},
+                },
+            ],
+        },
+        "pm_states": True,
+        "supported": [
+            "adc",
+            "counter",
+            "dma",
+            "entropy",
+            "gpio",
+            "i2c",
+            "pwm",
+            "spi",
+            "uart",
+            "watchdog",
+        ],
+        "features": ["WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("sys", 0x10000, 0x10000),
+            ("image-0", 0x20000, 0x1C0000),
+            ("image-1", 0x1E0000, 0x1C0000),
+            ("image-0-lpcore", 0x3A0000, 0x8000),
+            ("image-1-lpcore", 0x3A8000, 0x8000),
+            ("storage", 0x3B0000, 0x30000),
+            ("coredump", 0x3FF000, 0x1000),
+        ],
+    },
+    "esp32c3_luatos_core/esp32c3/usb": {
+        "name": "ESP32C3_LUATOS_CORE (esp32c3/usb)",
+        "variant": VARIANT_ESP32C3,
+        "console": "usb_serial",
+        "entropy": "trng0",
+        "uart": [
+            {"name": "usb_serial", "enabled": True},
+            {"name": "uart0", "enabled": False},
+            {"name": "uart1", "enabled": False},
         ],
         "spi": [{"name": "spi2", "enabled": True}],
         "i2c": [{"name": "i2c0", "enabled": True}],
@@ -2136,6 +2412,77 @@ BOARDS = {
             "uart",
             "watchdog",
         ],
+        "features": ["IEEE802154", "WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("sys", 0x10000, 0x10000),
+            ("image-0", 0x20000, 0x1C0000),
+            ("image-1", 0x1E0000, 0x1C0000),
+            ("image-0-lpcore", 0x3A0000, 0x8000),
+            ("image-1-lpcore", 0x3A8000, 0x8000),
+            ("storage", 0x3B0000, 0x30000),
+            ("coredump", 0x3FF000, 0x1000),
+        ],
+    },
+    "esp32c6_devkitc/esp32c6/hpcore/qemu": {
+        "name": "ESP32-C6-DevKitC (esp32c6/hpcore/qemu)",
+        "variant": VARIANT_ESP32C6,
+        "console": "uart0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "lp_uart", "enabled": False},
+            {"name": "uart1", "enabled": False},
+            {"name": "usb_serial", "enabled": False},
+        ],
+        "spi": [{"name": "spi2", "enabled": False}],
+        "i2c": [{"name": "i2c0", "enabled": False}],
+        "can": [
+            {"name": "twai0", "enabled": False},
+            {"name": "twai1", "enabled": False},
+        ],
+        "watchdog": [
+            {"name": "wdt0", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [{"name": "gpio0", "enabled": True, "ngpios": 30}],
+        "rng": [{"name": "trng0", "enabled": False}],
+        "clocks": [{"name": "clock", "enabled": True}],
+        "pinctrl": ["i2c0", "i2s", "spi2", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [1510278, 1477447]},
+                },
+            ],
+            "i2s": [
+                {
+                    "name": "default",
+                    "node": "i2s_default",
+                    "groups": {"group1": [393989, 459654, 426823, 524232, 16745431]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spim2_default",
+                    "groups": {
+                        "group1": [16748546, 2097094, 2260938],
+                        "group2": [2162631],
+                    },
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [229328], "group2": [16744849]},
+                },
+            ],
+        },
+        "pm_states": True,
+        "supported": ["counter", "nvs", "retained_mem", "uart", "watchdog"],
         "features": ["IEEE802154", "WiFi"],
         "partitions": [
             ("mcuboot", 0x0, 0x10000),
@@ -2542,6 +2889,120 @@ BOARDS = {
             ("coredump", 0x3FF000, 0x1000),
         ],
     },
+    "esp32s3_devkitc/esp32s3/procpu/qemu": {
+        "name": "ESP32-S3-DevKitC (esp32s3/procpu/qemu)",
+        "variant": VARIANT_ESP32S3,
+        "console": "uart0",
+        "entropy": "trng0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+            {"name": "usb_serial", "enabled": False},
+        ],
+        "spi": [{"name": "spi2", "enabled": False}, {"name": "spi3", "enabled": False}],
+        "i2c": [{"name": "i2c0", "enabled": False}, {"name": "i2c1", "enabled": False}],
+        "can": [{"name": "twai", "enabled": False}],
+        "watchdog": [
+            {"name": "xt_wdt", "enabled": False},
+            {"name": "wdt0", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 22},
+        ],
+        "rng": [{"name": "trng0", "enabled": True}],
+        "clocks": [{"name": "clock", "enabled": True}],
+        "pinctrl": ["i2c0", "i2c1", "i2s0", "i2s1", "spi2", "spi3", "twai", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [2954881, 2922050]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [3020548, 2987717]},
+                },
+            ],
+            "i2s0": [
+                {
+                    "name": "default",
+                    "node": "i2s0_default",
+                    "groups": {"group1": [786410, 788004, 722341, 851942, 16746089]},
+                },
+            ],
+            "i2s1": [
+                {
+                    "name": "default",
+                    "node": "i2s1_default",
+                    "groups": {"group1": [720880, 952132, 919301, 1015750, 16746380]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spim2_default",
+                    "groups": {
+                        "group1": [16750989, 3342284, 3637194],
+                        "group2": [3407819],
+                    },
+                },
+            ],
+            "spi3": [
+                {
+                    "name": "default",
+                    "node": "spim3_default",
+                    "groups": {
+                        "group1": [16748776, 2195413, 2359246],
+                        "group2": [2260969],
+                    },
+                },
+            ],
+            "twai": [
+                {
+                    "name": "default",
+                    "node": "twai_default",
+                    "groups": {"group1": [3833797, 16751878]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [425963], "group2": [16745260]},
+                },
+            ],
+        },
+        "pm_states": True,
+        "supported": [
+            "counter",
+            "crypto",
+            "entropy",
+            "nvs",
+            "retained_mem",
+            "uart",
+            "watchdog",
+        ],
+        "features": ["WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("sys", 0x10000, 0x10000),
+            ("image-0", 0x20000, 0x150000),
+            ("image-1", 0x170000, 0x150000),
+            ("image-0-appcpu", 0x2C0000, 0x70000),
+            ("image-1-appcpu", 0x330000, 0x70000),
+            ("image-0-lpcore", 0x3A0000, 0x8000),
+            ("image-1-lpcore", 0x3A8000, 0x8000),
+            ("storage", 0x3B0000, 0x30000),
+            ("coredump", 0x3FF000, 0x1000),
+        ],
+    },
     "esp32s3_eye/esp32s3/procpu": {
         "name": "ESP32-S3-EYE",
         "variant": VARIANT_ESP32S3,
@@ -2736,6 +3197,109 @@ BOARDS = {
             {"name": "uart1", "enabled": False},
             {"name": "uart2", "enabled": False},
             {"name": "usb_serial", "enabled": False},
+        ],
+        "spi": [{"name": "spi2", "enabled": True}, {"name": "spi3", "enabled": True}],
+        "i2c": [{"name": "i2c0", "enabled": False}, {"name": "i2c1", "enabled": False}],
+        "can": [{"name": "twai", "enabled": False}],
+        "watchdog": [
+            {"name": "xt_wdt", "enabled": False},
+            {"name": "wdt0", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 22},
+        ],
+        "rng": [{"name": "trng0", "enabled": True}],
+        "clocks": [{"name": "clock", "enabled": True}],
+        "pinctrl": ["i2c0", "i2c1", "spi2", "spi3", "twai", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [2954881, 2922050]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [3020548, 2987717]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spim2_default",
+                    "groups": {
+                        "group1": [16750989, 3342284, 3637194],
+                        "group2": [3407819],
+                    },
+                },
+            ],
+            "spi3": [
+                {
+                    "name": "default",
+                    "node": "spim3_default",
+                    "groups": {
+                        "group1": [16748773, 2195428, 2359270],
+                        "group2": [2260967],
+                    },
+                },
+            ],
+            "twai": [
+                {
+                    "name": "default",
+                    "node": "twai_default",
+                    "groups": {"group1": [3833797, 16751878]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [425963], "group2": [16745260]},
+                },
+            ],
+        },
+        "pm_states": True,
+        "supported": [
+            "can",
+            "counter",
+            "dma",
+            "entropy",
+            "gpio",
+            "i2c",
+            "pwm",
+            "spi",
+            "uart",
+            "watchdog",
+        ],
+        "features": ["WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("sys", 0x10000, 0x10000),
+            ("image-0", 0x20000, 0x150000),
+            ("image-1", 0x170000, 0x150000),
+            ("image-0-appcpu", 0x2C0000, 0x70000),
+            ("image-1-appcpu", 0x330000, 0x70000),
+            ("image-0-lpcore", 0x3A0000, 0x8000),
+            ("image-1-lpcore", 0x3A8000, 0x8000),
+            ("storage", 0x3B0000, 0x30000),
+            ("coredump", 0x3FF000, 0x1000),
+        ],
+    },
+    "esp32s3_luatos_core/esp32s3/procpu/usb": {
+        "name": "ESP32S3-Luatos-Core (esp32s3/procpu/usb)",
+        "variant": VARIANT_ESP32S3,
+        "console": "usb_serial",
+        "entropy": "trng0",
+        "uart": [
+            {"name": "usb_serial", "enabled": True},
+            {"name": "uart0", "enabled": False},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
         ],
         "spi": [{"name": "spi2", "enabled": True}, {"name": "spi3", "enabled": True}],
         "i2c": [{"name": "i2c0", "enabled": False}, {"name": "i2c1", "enabled": False}],
@@ -3113,6 +3677,92 @@ BOARDS = {
             "gpio",
             "i2c",
             "input",
+            "pwm",
+            "retained_mem",
+            "spi",
+            "uart",
+            "watchdog",
+        ],
+        "features": ["WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("sys", 0x10000, 0x10000),
+            ("image-0", 0x20000, 0x150000),
+            ("image-1", 0x170000, 0x150000),
+            ("image-0-appcpu", 0x2C0000, 0x70000),
+            ("image-1-appcpu", 0x330000, 0x70000),
+            ("image-0-lpcore", 0x3A0000, 0x8000),
+            ("image-1-lpcore", 0x3A8000, 0x8000),
+            ("storage", 0x3B0000, 0x30000),
+            ("coredump", 0x3FF000, 0x1000),
+        ],
+    },
+    "esp_threadbr/esp32s3/procpu/ethernet": {
+        "name": "ESP Thread Border Router / ZigBee Gateway (esp32s3/procpu/ethernet)",
+        "variant": VARIANT_ESP32S3,
+        "console": "uart0",
+        "entropy": "trng0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": True},
+            {"name": "usb_serial", "enabled": True},
+            {"name": "uart2", "enabled": False},
+        ],
+        "spi": [{"name": "spi2", "enabled": True}, {"name": "spi3", "enabled": False}],
+        "i2c": [{"name": "i2c0", "enabled": False}, {"name": "i2c1", "enabled": False}],
+        "can": [{"name": "twai", "enabled": False}],
+        "watchdog": [
+            {"name": "xt_wdt", "enabled": False},
+            {"name": "wdt0", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 22},
+        ],
+        "rng": [{"name": "trng0", "enabled": True}],
+        "clocks": [{"name": "clock", "enabled": True}],
+        "pinctrl": ["i2c0", "spi2", "uart0", "uart1"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [2954881, 2922050]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spim2_default",
+                    "groups": {"group1": [16751014, 3342293], "group2": [3407853]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [425963], "group2": [16745260]},
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {"group1": [524241], "group2": [16745426]},
+                },
+            ],
+        },
+        "pm_states": True,
+        "supported": [
+            "counter",
+            "crypto",
+            "dma",
+            "entropy",
+            "gpio",
+            "i2c",
+            "input",
+            "netif:eth",
             "pwm",
             "retained_mem",
             "spi",
@@ -4475,6 +5125,123 @@ BOARDS = {
     },
     "m5stack_cores3/esp32s3/procpu": {
         "name": "CoreS3",
+        "variant": VARIANT_ESP32S3,
+        "console": "usb_serial",
+        "entropy": "trng0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": True},
+            {"name": "usb_serial", "enabled": True},
+            {"name": "uart2", "enabled": False},
+        ],
+        "spi": [{"name": "spi2", "enabled": True}, {"name": "spi3", "enabled": False}],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": True}],
+        "can": [{"name": "twai", "enabled": False}],
+        "watchdog": [
+            {"name": "xt_wdt", "enabled": False},
+            {"name": "wdt0", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 22},
+            {"name": "aw9523b_gpio", "enabled": True, "ngpios": 32},
+        ],
+        "rng": [{"name": "trng0", "enabled": True}],
+        "clocks": [{"name": "clock", "enabled": True}],
+        "pinctrl": ["i2c0", "i2c1", "i2s1", "spi2", "twai", "uart0", "uart1", "uart2"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [2954892, 2922059]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [2987713, 3020546]},
+                },
+            ],
+            "i2s1": [
+                {
+                    "name": "default",
+                    "node": "i2s1_default",
+                    "groups": {
+                        "group1": [919330, 952161],
+                        "group2": [1015757],
+                        "group3": [16746382],
+                    },
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spim2_default",
+                    "groups": {"group1": [16751011, 3342308], "group2": [3407845]},
+                },
+            ],
+            "twai": [
+                {
+                    "name": "default",
+                    "node": "twai_default",
+                    "groups": {"group1": [3833799, 16751878]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [425963], "group2": [16745260]},
+                },
+            ],
+            "uart1": [
+                {
+                    "name": "default",
+                    "node": "uart1_default",
+                    "groups": {"group1": [524241], "group2": [16745426]},
+                },
+            ],
+            "uart2": [
+                {
+                    "name": "default",
+                    "node": "uart2_default",
+                    "groups": {"group1": [622530], "group2": [16745601]},
+                },
+            ],
+        },
+        "pm_states": True,
+        "supported": [
+            "can",
+            "counter",
+            "dma",
+            "entropy",
+            "gpio",
+            "i2c",
+            "pinmux",
+            "pwm",
+            "spi",
+            "uart",
+            "watchdog",
+        ],
+        "features": ["WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("sys", 0x10000, 0x10000),
+            ("image-0", 0x20000, 0x150000),
+            ("image-1", 0x170000, 0x150000),
+            ("image-0-appcpu", 0x2C0000, 0x70000),
+            ("image-1-appcpu", 0x330000, 0x70000),
+            ("image-0-lpcore", 0x3A0000, 0x8000),
+            ("image-1-lpcore", 0x3A8000, 0x8000),
+            ("storage", 0x3B0000, 0x30000),
+            ("coredump", 0x3FF000, 0x1000),
+        ],
+    },
+    "m5stack_cores3/esp32s3/procpu/se": {
+        "name": "CoreS3 (esp32s3/procpu/se)",
         "variant": VARIANT_ESP32S3,
         "console": "usb_serial",
         "entropy": "trng0",
@@ -7993,6 +8760,123 @@ BOARDS = {
                     "name": "default",
                     "node": "i2c0_default",
                     "groups": {"group1": [2954885, 2922054]},
+                },
+            ],
+            "spi2": [
+                {
+                    "name": "default",
+                    "node": "spim2_default",
+                    "groups": {"group1": [16750984, 3342279], "group2": [3407817]},
+                },
+            ],
+            "twai": [
+                {
+                    "name": "default",
+                    "node": "twai_default",
+                    "groups": {"group1": [3833795, 16751876]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [425963], "group2": [16745260]},
+                },
+            ],
+        },
+        "pm_states": True,
+        "supported": [
+            "can",
+            "counter",
+            "dma",
+            "entropy",
+            "gpio",
+            "i2c",
+            "pwm",
+            "spi",
+            "uart",
+            "watchdog",
+            "xiao_adc",
+            "xiao_gpio",
+            "xiao_i2c",
+            "xiao_serial",
+            "xiao_spi",
+        ],
+        "features": ["WiFi"],
+        "partitions": [
+            ("mcuboot", 0x0, 0x10000),
+            ("sys", 0x10000, 0x10000),
+            ("image-0", 0x20000, 0x150000),
+            ("image-1", 0x170000, 0x150000),
+            ("image-0-appcpu", 0x2C0000, 0x70000),
+            ("image-1-appcpu", 0x330000, 0x70000),
+            ("image-0-lpcore", 0x3A0000, 0x8000),
+            ("image-1-lpcore", 0x3A8000, 0x8000),
+            ("storage", 0x3B0000, 0x30000),
+            ("coredump", 0x3FF000, 0x1000),
+        ],
+    },
+    "xiao_esp32s3/esp32s3/procpu/sense": {
+        "name": "XIAO ESP32S3 (esp32s3/procpu/sense)",
+        "variant": VARIANT_ESP32S3,
+        "console": "usb_serial",
+        "entropy": "trng0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "usb_serial", "enabled": True},
+            {"name": "uart1", "enabled": False},
+            {"name": "uart2", "enabled": False},
+        ],
+        "spi": [{"name": "spi2", "enabled": True}, {"name": "spi3", "enabled": False}],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": True}],
+        "can": [{"name": "twai", "enabled": False}],
+        "watchdog": [
+            {"name": "xt_wdt", "enabled": False},
+            {"name": "wdt0", "enabled": True, "watchdog0": True},
+            {"name": "wdt1", "enabled": False},
+        ],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 32},
+            {"name": "gpio1", "enabled": True, "ngpios": 22},
+        ],
+        "rng": [{"name": "trng0", "enabled": True}],
+        "clocks": [{"name": "clock", "enabled": True}],
+        "pinctrl": ["i2c0", "i2c1", "lcd_cam", "spi2", "twai", "uart0"],
+        "pinctrl_states": {
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [2954885, 2922054]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [3020584, 2987751]},
+                },
+            ],
+            "lcd_cam": [
+                {
+                    "name": "default",
+                    "node": "lcd_cam_default",
+                    "groups": {
+                        "group1": [4915146],
+                        "group2": [
+                            16754214,
+                            16754095,
+                            16753997,
+                            16752975,
+                            16753041,
+                            16753106,
+                            16753168,
+                            16753230,
+                            16753292,
+                            16753355,
+                            16753456,
+                        ],
+                    },
                 },
             ],
             "spi2": [

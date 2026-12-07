@@ -149,6 +149,15 @@ _BOARDS = {
         "nRF54L15 DK", {"nrf54l15/cpuapp": "nrf54l", "nrf54l10/cpuapp": "nrf54l"}
     ),
     "esp32c3_devkitm": _info("ESP32-C3 DevKitM", {"esp32c3": "esp32c3"}),
+    "rpi_pico": _info(
+        "Raspberry Pi Pico",
+        {
+            "rp2040": "rp2040",
+            "rp2040/w": "rp2040",
+            "rp2040/w/mcuboot": "rp2040",
+            "rp2040/mcuboot": "rp2040",
+        },
+    ),
 }
 
 
@@ -183,6 +192,16 @@ def _variant(**kw: str) -> ZephyrVariant:
         (
             _variant(soc="esp32c3"),
             {"esp32c3_devkitm/esp32c3": "ESP32-C3 DevKitM"},
+        ),
+        # A board's variants under the SoC target, each a target of its own
+        (
+            _variant(soc="rp2040"),
+            {
+                "rpi_pico/rp2040": "Raspberry Pi Pico",
+                "rpi_pico/rp2040/w": "Raspberry Pi Pico (rp2040/w)",
+                "rpi_pico/rp2040/w/mcuboot": "Raspberry Pi Pico (rp2040/w/mcuboot)",
+                "rpi_pico/rp2040/mcuboot": "Raspberry Pi Pico (rp2040/mcuboot)",
+            },
         ),
     ],
 )
