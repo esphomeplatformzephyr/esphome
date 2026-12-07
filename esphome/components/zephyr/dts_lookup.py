@@ -1142,7 +1142,7 @@ def _find_qualified_file(board_dir: Path, board: str, suffix: str) -> Path | Non
     variants -- HWMv2 board strings can be arbitrarily deep, but the on-disk
     filename doesn't always include every segment."""
     # HWMv2 board strings are "<board>[/<soc>[/<variant>[/...]]]" (arbitrarily deep,
-    # e.g. rpi_pico2's rp2350a/m33/w/mcuboot). The on-disk filename joins every
+    # e.g. rpi_pico2's rp2350a/m33_0/w/mcuboot). The on-disk filename joins every
     # remaining segment with "_", except <soc> is dropped when it's already part of
     # the board dirname (esp32c6_devkitc/esp32c6/hpcore -> _hpcore.dts, not
     # _esp32c6_hpcore.dts) -- hence trying fully-qualified, then soc-dropped, then bare.

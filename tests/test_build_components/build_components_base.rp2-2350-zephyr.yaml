@@ -4,7 +4,7 @@ esphome:
 
 rp2:
   variant: RP2350
-  board: rpi_pico2/rp2350a/m33/w/mcuboot
+  board: rpi_pico2/rp2350a/m33_0/w/mcuboot
   framework:
     type: zephyr
     advanced:

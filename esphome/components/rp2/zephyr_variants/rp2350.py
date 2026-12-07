@@ -40,7 +40,7 @@ _DEFAULT_BOARD = "rpi_pico2"
 # bootloader can flash the chip without any software bootloader, so MCUboot is opt-in
 # rather than required. Only some boards (e.g. rpi_pico2) ship an upstream vendor
 # .../mcuboot DTS sibling -- xiao_rp2350 does not -- so anyone choosing mcuboot must
-# supply the fully qualified board themselves, e.g. board: rpi_pico2/rp2350a/m33/mcuboot.
+# supply the fully qualified board themselves, e.g. board: rpi_pico2/rp2350a/m33_0/mcuboot.
 _ADVANCED_SCHEMA: cv.Schema = ADVANCED_SCHEMA.extend(BOOTLOADER_SCHEMA).extend(
     BOOTSEL_TOUCH_SCHEMA
 )
@@ -71,7 +71,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
         "wifi": ("hal_infineon", ".*43439.*", ".blobs_hal_infineon_ready")
     },
     soc="rp2350a",
-    qualifier="m33",
+    qualifier="m33_0",
     swap_methods=frozenset({"move", "offset"}),
     gpio_port_width=30,
     adc1_channel_map=_ADC_CHANNEL_MAP,

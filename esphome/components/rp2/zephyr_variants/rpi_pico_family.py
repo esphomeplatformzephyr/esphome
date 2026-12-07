@@ -140,7 +140,7 @@ def to_code(config: ConfigType) -> None:
     Applied directly rather than via the upstream `rp2-boot-mode-retention`
     snippet: that snippet's board-matching regex (`.*/rp2350b?/.*`) doesn't
     account for the "A package" qualifier real RP2350 boards use
-    (`xiao_rp2350/rp2350a/m33`), so its devicetree overlay silently never
+    (`xiao_rp2350/rp2350a/m33_0`), so its devicetree overlay silently never
     applies there, and CONFIG_RETENTION_BOOT_MODE gets silently dropped for
     lack of the "zephyr,boot-mode" chosen node it depends on."""
     from esphome.components.zephyr import (  # noqa: PLC0415 -- avoids circular import at module load

@@ -1154,7 +1154,7 @@ BOARDS = {
             ("code-partition", 0x10000100, 0x1FFF00),
         ],
     },
-    "beetle_rp2350/rp2350a/m33": {
+    "beetle_rp2350/rp2350a/m33_0": {
         "name": "Beetle RP2350",
         "variant": VARIANT_RP2350,
         "console": "uart0",
@@ -1694,7 +1694,7 @@ BOARDS = {
             ("code-partition", 0x10000100, 0x1FFF00),
         ],
     },
-    "motion_2350_pro/rp2350a/m33": {
+    "motion_2350_pro/rp2350a/m33_0": {
         "name": "Motion 2350 Pro",
         "variant": VARIANT_RP2350,
         "console": "uart0",
@@ -1782,7 +1782,7 @@ BOARDS = {
         ],
         "partitions": [("code", 0x10000000, 0x200000)],
     },
-    "pico2_spe/rp2350a/m33": {
+    "pico2_spe/rp2350a/m33_0": {
         "name": "Pico2-SPE",
         "variant": VARIANT_RP2350,
         "console": "uart0",
@@ -2361,7 +2361,7 @@ BOARDS = {
             ("code-partition", 0x10000100, 0x1FFF00),
         ],
     },
-    "rp2350_zero/rp2350a/m33": {
+    "rp2350_zero/rp2350a/m33_0": {
         "name": "RP2350-Zero",
         "variant": VARIANT_RP2350,
         "console": "uart0",
@@ -2618,7 +2618,344 @@ BOARDS = {
             ("code-partition", 0x10000100, 0x1FFF00),
         ],
     },
-    "rpi_pico2/rp2350a/m33": {
+    "rpi_pico/rp2040/mcuboot": {
+        "name": "Raspberry Pi Pico (rp2040/mcuboot)",
+        "variant": VARIANT_RP2040,
+        "console": "uart0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [{"name": "spi0", "enabled": True}, {"name": "spi1", "enabled": False}],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": False}],
+        "watchdog": [{"name": "wdt0", "enabled": True, "watchdog0": True}],
+        "gpio": [{"name": "gpio0", "enabled": True, "ngpios": 30}],
+        "clocks": [
+            {"name": "clocks", "enabled": True},
+            {"name": "clk_gpout0", "enabled": True},
+            {"name": "clk_gpout1", "enabled": True},
+            {"name": "clk_gpout2", "enabled": True},
+            {"name": "clk_gpout3", "enabled": True},
+            {"name": "clk_ref", "enabled": True},
+            {"name": "clk_sys", "enabled": True},
+            {"name": "clk_usb", "enabled": True},
+            {"name": "clk_adc", "enabled": True},
+            {"name": "clk_rtc", "enabled": True},
+            {"name": "clk_peri", "enabled": True},
+            {"name": "pll_sys", "enabled": True},
+            {"name": "pll_usb", "enabled": True},
+            {"name": "rosc", "enabled": True},
+            {"name": "rosc_ph", "enabled": True},
+            {"name": "xosc", "enabled": True},
+            {"name": "gpin0", "enabled": False},
+            {"name": "gpin1", "enabled": False},
+        ],
+        "pinctrl": ["adc", "i2c0", "i2c1", "pwm", "spi0", "uart0"],
+        "pinctrl_states": {
+            "adc": [
+                {
+                    "name": "default",
+                    "node": "adc_default",
+                    "groups": {"group1": [847, 879, 911, 943]},
+                },
+            ],
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [131, 163]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [195, 227]},
+                },
+            ],
+            "pwm": [
+                {
+                    "name": "default",
+                    "node": "pwm_ch4b_default",
+                    "groups": {"group1": [804]},
+                },
+            ],
+            "spi0": [
+                {
+                    "name": "default",
+                    "node": "spi0_default",
+                    "groups": {"group1": [545, 577, 609], "group2": [513]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [2], "group2": [34]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "clock",
+            "counter",
+            "dma",
+            "flash",
+            "gpio",
+            "hwinfo",
+            "i2c",
+            "pico_gpio",
+            "pico_i2c",
+            "pico_serial",
+            "pico_spi",
+            "pwm",
+            "spi",
+            "uart",
+            "usbd",
+            "watchdog",
+        ],
+        "partitions": [
+            ("second_stage_bootloader", 0x10000000, 0x100),
+            ("mcuboot", 0x10000100, 0xFE00),
+            ("image-0", 0x10010000, 0xD0000),
+            ("image-1", 0x100E0000, 0xD0000),
+            ("storage", 0x101B0000, 0x50000),
+        ],
+    },
+    "rpi_pico/rp2040/w": {
+        "name": "Raspberry Pi Pico (rp2040/w)",
+        "variant": VARIANT_RP2040,
+        "console": "uart0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "pio0_spi0", "enabled": True, "parent": "pio0"},
+            {"name": "spi0", "enabled": True},
+            {"name": "spi1", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": False}],
+        "watchdog": [{"name": "wdt0", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 30},
+            {"name": "cyw43_gpio", "enabled": True, "ngpios": 3},
+        ],
+        "clocks": [
+            {"name": "clocks", "enabled": True},
+            {"name": "clk_gpout0", "enabled": True},
+            {"name": "clk_gpout1", "enabled": True},
+            {"name": "clk_gpout2", "enabled": True},
+            {"name": "clk_gpout3", "enabled": True},
+            {"name": "clk_ref", "enabled": True},
+            {"name": "clk_sys", "enabled": True},
+            {"name": "clk_usb", "enabled": True},
+            {"name": "clk_adc", "enabled": True},
+            {"name": "clk_rtc", "enabled": True},
+            {"name": "clk_peri", "enabled": True},
+            {"name": "pll_sys", "enabled": True},
+            {"name": "pll_usb", "enabled": True},
+            {"name": "rosc", "enabled": True},
+            {"name": "rosc_ph", "enabled": True},
+            {"name": "xosc", "enabled": True},
+            {"name": "gpin0", "enabled": False},
+            {"name": "gpin1", "enabled": False},
+        ],
+        "pinctrl": ["adc", "i2c0", "i2c1", "pio0_spi0", "pwm", "spi0", "uart0"],
+        "pinctrl_states": {
+            "adc": [
+                {
+                    "name": "default",
+                    "node": "adc_default",
+                    "groups": {"group1": [847, 879, 911, 943]},
+                },
+            ],
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [131, 163]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [195, 227]},
+                },
+            ],
+            "pio0_spi0": [
+                {
+                    "name": "default",
+                    "node": "pio0_spi0_default",
+                    "groups": {"group1": [934]},
+                },
+            ],
+            "pwm": [
+                {
+                    "name": "default",
+                    "node": "pwm_ch4b_default",
+                    "groups": {"group1": [804]},
+                },
+            ],
+            "spi0": [
+                {
+                    "name": "default",
+                    "node": "spi0_default",
+                    "groups": {"group1": [545, 577, 609], "group2": [513]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [2], "group2": [34]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "clock",
+            "counter",
+            "dma",
+            "flash",
+            "gpio",
+            "hwinfo",
+            "i2c",
+            "pico_gpio",
+            "pico_i2c",
+            "pico_serial",
+            "pico_spi",
+            "pio",
+            "pwm",
+            "spi",
+            "uart",
+            "watchdog",
+        ],
+        "partitions": [
+            ("second_stage_bootloader", 0x10000000, 0x100),
+            ("code-partition", 0x10000100, 0x1FFF00),
+        ],
+    },
+    "rpi_pico/rp2040/w/mcuboot": {
+        "name": "Raspberry Pi Pico (rp2040/w/mcuboot)",
+        "variant": VARIANT_RP2040,
+        "console": "uart0",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "pio0_spi0", "enabled": True, "parent": "pio0"},
+            {"name": "spi0", "enabled": True},
+            {"name": "spi1", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": False}],
+        "watchdog": [{"name": "wdt0", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 30},
+            {"name": "cyw43_gpio", "enabled": True, "ngpios": 3},
+        ],
+        "clocks": [
+            {"name": "clocks", "enabled": True},
+            {"name": "clk_gpout0", "enabled": True},
+            {"name": "clk_gpout1", "enabled": True},
+            {"name": "clk_gpout2", "enabled": True},
+            {"name": "clk_gpout3", "enabled": True},
+            {"name": "clk_ref", "enabled": True},
+            {"name": "clk_sys", "enabled": True},
+            {"name": "clk_usb", "enabled": True},
+            {"name": "clk_adc", "enabled": True},
+            {"name": "clk_rtc", "enabled": True},
+            {"name": "clk_peri", "enabled": True},
+            {"name": "pll_sys", "enabled": True},
+            {"name": "pll_usb", "enabled": True},
+            {"name": "rosc", "enabled": True},
+            {"name": "rosc_ph", "enabled": True},
+            {"name": "xosc", "enabled": True},
+            {"name": "gpin0", "enabled": False},
+            {"name": "gpin1", "enabled": False},
+        ],
+        "pinctrl": ["adc", "i2c0", "i2c1", "pio0_spi0", "pwm", "spi0", "uart0"],
+        "pinctrl_states": {
+            "adc": [
+                {
+                    "name": "default",
+                    "node": "adc_default",
+                    "groups": {"group1": [847, 879, 911, 943]},
+                },
+            ],
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [131, 163]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [195, 227]},
+                },
+            ],
+            "pio0_spi0": [
+                {
+                    "name": "default",
+                    "node": "pio0_spi0_default",
+                    "groups": {"group1": [934]},
+                },
+            ],
+            "pwm": [
+                {
+                    "name": "default",
+                    "node": "pwm_ch4b_default",
+                    "groups": {"group1": [804]},
+                },
+            ],
+            "spi0": [
+                {
+                    "name": "default",
+                    "node": "spi0_default",
+                    "groups": {"group1": [545, 577, 609], "group2": [513]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [2], "group2": [34]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "clock",
+            "counter",
+            "dma",
+            "flash",
+            "gpio",
+            "hwinfo",
+            "i2c",
+            "pico_gpio",
+            "pico_i2c",
+            "pico_serial",
+            "pico_spi",
+            "pio",
+            "pwm",
+            "spi",
+            "uart",
+            "watchdog",
+        ],
+        "partitions": [
+            ("second_stage_bootloader", 0x10000000, 0x100),
+            ("mcuboot", 0x10000100, 0xFE00),
+            ("image-0", 0x10010000, 0xD0000),
+            ("image-1", 0x100E0000, 0xD0000),
+            ("storage", 0x101B0000, 0x50000),
+        ],
+    },
+    "rpi_pico2/rp2350a/m33_0": {
         "name": "Raspberry Pi Pico 2",
         "variant": VARIANT_RP2350,
         "console": "uart0",
@@ -2720,6 +3057,342 @@ BOARDS = {
             "watchdog",
         ],
         "partitions": [("code", 0x10000000, 0x400000)],
+    },
+    "rpi_pico2/rp2350a/m33_0/mcuboot": {
+        "name": "Raspberry Pi Pico 2 (rp2350a/m33_0/mcuboot)",
+        "variant": VARIANT_RP2350,
+        "console": "uart0",
+        "entropy": "rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [{"name": "spi0", "enabled": False}, {"name": "spi1", "enabled": False}],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": True}],
+        "watchdog": [{"name": "wdt0", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 30},
+            {"name": "gpio0_hi", "enabled": False, "ngpios": 32},
+        ],
+        "clocks": [
+            {"name": "clk_gpout0", "enabled": True},
+            {"name": "clk_gpout1", "enabled": True},
+            {"name": "clk_gpout2", "enabled": True},
+            {"name": "clk_gpout3", "enabled": True},
+            {"name": "clk_hstx", "enabled": True},
+            {"name": "clk_ref", "enabled": True},
+            {"name": "clk_sys", "enabled": True},
+            {"name": "clk_usb", "enabled": True},
+            {"name": "clk_adc", "enabled": True},
+            {"name": "clk_peri", "enabled": True},
+            {"name": "pll_sys", "enabled": True},
+            {"name": "pll_usb", "enabled": True},
+            {"name": "rosc", "enabled": True},
+            {"name": "rosc_ph", "enabled": True},
+            {"name": "xosc", "enabled": True},
+            {"name": "gpin0", "enabled": False},
+            {"name": "gpin1", "enabled": False},
+            {"name": "clocks", "enabled": True},
+        ],
+        "pinctrl": ["adc", "i2c0", "i2c1", "pwm", "spi0", "uart0"],
+        "pinctrl_states": {
+            "adc": [
+                {
+                    "name": "default",
+                    "node": "adc_default",
+                    "groups": {"group1": [863, 895, 927, 959]},
+                },
+            ],
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [131, 163]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [195, 227]},
+                },
+            ],
+            "pwm": [
+                {
+                    "name": "default",
+                    "node": "pwm_ch4b_default",
+                    "groups": {"group1": [804]},
+                },
+            ],
+            "spi0": [
+                {
+                    "name": "default",
+                    "node": "spi0_default",
+                    "groups": {"group1": [545, 577, 609], "group2": [513]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [2], "group2": [34]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "clock",
+            "counter",
+            "dma",
+            "gpio",
+            "hwinfo",
+            "i2c",
+            "pico_gpio",
+            "pico_i2c",
+            "pico_serial",
+            "pico_spi",
+            "pwm",
+            "spi",
+            "uart",
+            "usbd",
+            "watchdog",
+        ],
+        "partitions": [
+            ("mcuboot", 0x10000000, 0x10000),
+            ("image-0", 0x10010000, 0xD0000),
+            ("image-1", 0x100E0000, 0xD0000),
+            ("storage", 0x101B0000, 0x250000),
+        ],
+    },
+    "rpi_pico2/rp2350a/m33_0/w": {
+        "name": "Raspberry Pi Pico 2 (rp2350a/m33_0/w)",
+        "variant": VARIANT_RP2350,
+        "console": "uart0",
+        "entropy": "rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "pio0_spi0", "enabled": True, "parent": "pio0"},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": True}],
+        "watchdog": [{"name": "wdt0", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 30},
+            {"name": "gpio0_hi", "enabled": False, "ngpios": 32},
+            {"name": "cyw43_gpio", "enabled": True, "ngpios": 3},
+        ],
+        "clocks": [
+            {"name": "clk_gpout0", "enabled": True},
+            {"name": "clk_gpout1", "enabled": True},
+            {"name": "clk_gpout2", "enabled": True},
+            {"name": "clk_gpout3", "enabled": True},
+            {"name": "clk_hstx", "enabled": True},
+            {"name": "clk_ref", "enabled": True},
+            {"name": "clk_sys", "enabled": True},
+            {"name": "clk_usb", "enabled": True},
+            {"name": "clk_adc", "enabled": True},
+            {"name": "clk_peri", "enabled": True},
+            {"name": "pll_sys", "enabled": True},
+            {"name": "pll_usb", "enabled": True},
+            {"name": "rosc", "enabled": True},
+            {"name": "rosc_ph", "enabled": True},
+            {"name": "xosc", "enabled": True},
+            {"name": "gpin0", "enabled": False},
+            {"name": "gpin1", "enabled": False},
+            {"name": "clocks", "enabled": True},
+        ],
+        "pinctrl": ["adc", "i2c0", "i2c1", "pio0_spi0", "pwm", "spi0", "uart0"],
+        "pinctrl_states": {
+            "adc": [
+                {
+                    "name": "default",
+                    "node": "adc_default",
+                    "groups": {"group1": [863, 895, 927, 959]},
+                },
+            ],
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [131, 163]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [195, 227]},
+                },
+            ],
+            "pio0_spi0": [
+                {
+                    "name": "default",
+                    "node": "pio0_spi0_default",
+                    "groups": {"group1": [934]},
+                },
+            ],
+            "pwm": [
+                {
+                    "name": "default",
+                    "node": "pwm_ch4b_default",
+                    "groups": {"group1": [804]},
+                },
+            ],
+            "spi0": [
+                {
+                    "name": "default",
+                    "node": "spi0_default",
+                    "groups": {"group1": [545, 577, 609], "group2": [513]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [2], "group2": [34]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "clock",
+            "counter",
+            "dma",
+            "gpio",
+            "hwinfo",
+            "i2c",
+            "pico_gpio",
+            "pico_i2c",
+            "pico_serial",
+            "pico_spi",
+            "pwm",
+            "spi",
+            "uart",
+            "watchdog",
+            "wifi",
+        ],
+        "partitions": [("code", 0x10000000, 0x400000)],
+    },
+    "rpi_pico2/rp2350a/m33_0/w/mcuboot": {
+        "name": "Raspberry Pi Pico 2 (rp2350a/m33_0/w/mcuboot)",
+        "variant": VARIANT_RP2350,
+        "console": "uart0",
+        "entropy": "rng",
+        "uart": [
+            {"name": "uart0", "enabled": True},
+            {"name": "uart1", "enabled": False},
+        ],
+        "spi": [
+            {"name": "pio0_spi0", "enabled": True, "parent": "pio0"},
+            {"name": "spi0", "enabled": False},
+            {"name": "spi1", "enabled": False},
+        ],
+        "i2c": [{"name": "i2c0", "enabled": True}, {"name": "i2c1", "enabled": True}],
+        "watchdog": [{"name": "wdt0", "enabled": True, "watchdog0": True}],
+        "gpio": [
+            {"name": "gpio0", "enabled": True, "ngpios": 30},
+            {"name": "gpio0_hi", "enabled": False, "ngpios": 32},
+        ],
+        "clocks": [
+            {"name": "clk_gpout0", "enabled": True},
+            {"name": "clk_gpout1", "enabled": True},
+            {"name": "clk_gpout2", "enabled": True},
+            {"name": "clk_gpout3", "enabled": True},
+            {"name": "clk_hstx", "enabled": True},
+            {"name": "clk_ref", "enabled": True},
+            {"name": "clk_sys", "enabled": True},
+            {"name": "clk_usb", "enabled": True},
+            {"name": "clk_adc", "enabled": True},
+            {"name": "clk_peri", "enabled": True},
+            {"name": "pll_sys", "enabled": True},
+            {"name": "pll_usb", "enabled": True},
+            {"name": "rosc", "enabled": True},
+            {"name": "rosc_ph", "enabled": True},
+            {"name": "xosc", "enabled": True},
+            {"name": "gpin0", "enabled": False},
+            {"name": "gpin1", "enabled": False},
+            {"name": "clocks", "enabled": True},
+        ],
+        "pinctrl": ["adc", "i2c0", "i2c1", "pio0_spi0", "pwm", "spi0", "uart0"],
+        "pinctrl_states": {
+            "adc": [
+                {
+                    "name": "default",
+                    "node": "adc_default",
+                    "groups": {"group1": [863, 895, 927, 959]},
+                },
+            ],
+            "i2c0": [
+                {
+                    "name": "default",
+                    "node": "i2c0_default",
+                    "groups": {"group1": [131, 163]},
+                },
+            ],
+            "i2c1": [
+                {
+                    "name": "default",
+                    "node": "i2c1_default",
+                    "groups": {"group1": [195, 227]},
+                },
+            ],
+            "pio0_spi0": [
+                {
+                    "name": "default",
+                    "node": "pio0_spi0_default",
+                    "groups": {"group1": [934]},
+                },
+            ],
+            "pwm": [
+                {
+                    "name": "default",
+                    "node": "pwm_ch4b_default",
+                    "groups": {"group1": [804]},
+                },
+            ],
+            "spi0": [
+                {
+                    "name": "default",
+                    "node": "spi0_default",
+                    "groups": {"group1": [545, 577, 609], "group2": [513]},
+                },
+            ],
+            "uart0": [
+                {
+                    "name": "default",
+                    "node": "uart0_default",
+                    "groups": {"group1": [2], "group2": [34]},
+                },
+            ],
+        },
+        "supported": [
+            "adc",
+            "clock",
+            "counter",
+            "dma",
+            "gpio",
+            "hwinfo",
+            "i2c",
+            "pico_gpio",
+            "pico_i2c",
+            "pico_serial",
+            "pico_spi",
+            "pwm",
+            "spi",
+            "uart",
+            "watchdog",
+            "wifi",
+        ],
+        "partitions": [
+            ("mcuboot", 0x10000000, 0x10000),
+            ("image-0", 0x10010000, 0xD0000),
+            ("image-1", 0x100E0000, 0xD0000),
+            ("storage", 0x101B0000, 0x250000),
+        ],
     },
     "shrike_lite/rp2040": {
         "name": "Shrike-lite",
@@ -3274,7 +3947,7 @@ BOARDS = {
             ("code-partition", 0x10000100, 0x1FFF00),
         ],
     },
-    "w5500_evb_pico2/rp2350a/m33": {
+    "w5500_evb_pico2/rp2350a/m33_0": {
         "name": "W5500-EVB-Pico2",
         "variant": VARIANT_RP2350,
         "console": "uart0",
@@ -3576,7 +4249,7 @@ BOARDS = {
             ("code-partition", 0x10000100, 0x1FFF00),
         ],
     },
-    "w6100_evb_pico2/rp2350a/m33": {
+    "w6100_evb_pico2/rp2350a/m33_0": {
         "name": "W6100-EVB-Pico2",
         "variant": VARIANT_RP2350,
         "console": "uart0",
@@ -3673,7 +4346,7 @@ BOARDS = {
             ("code-partition", 0x10000100, 0x1FFF00),
         ],
     },
-    "w6300_evb_pico2/rp2350a/m33": {
+    "w6300_evb_pico2/rp2350a/m33_0": {
         "name": "W6300-EVB-Pico2",
         "variant": VARIANT_RP2350,
         "console": "uart0",
@@ -3864,7 +4537,7 @@ BOARDS = {
             ("code", 0x10000100, 0x1FFF00),
         ],
     },
-    "xiao_rp2350/rp2350a/m33": {
+    "xiao_rp2350/rp2350a/m33_0": {
         "name": "XIAO RP2350",
         "variant": VARIANT_RP2350,
         "console": "uart0",
