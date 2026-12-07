@@ -1333,19 +1333,6 @@ def fake_zephyr_base(tmp_path: Path) -> Path:
         "/* sense uf2 */"
     )
 
-    # Real upstream filenames (raspberrypi/rpi_pico2) -- board.yml's `cpucluster:`
-    # attribute inserts its own path segment ("m33"), on top of the variant
-    # nesting, giving a 5-segment identifier (board/soc/cpucluster/variant/
-    # subvariant) for rp2350a/m33/w/mcuboot.
-    rpi_pico2 = boards / "raspberrypi" / "rpi_pico2"
-    rpi_pico2.mkdir(parents=True)
-    (rpi_pico2 / "rpi_pico2_rp2350a_m33.dts").write_text("/* m33 */")
-    (rpi_pico2 / "rpi_pico2_rp2350a_m33_mcuboot.dts").write_text("/* m33 mcuboot */")
-    (rpi_pico2 / "rpi_pico2_rp2350a_m33_w.dts").write_text("/* m33 w */")
-    (rpi_pico2 / "rpi_pico2_rp2350a_m33_w_mcuboot.dts").write_text(
-        "/* m33 w mcuboot */"
-    )
-
     return tmp_path
 
 

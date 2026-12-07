@@ -31,7 +31,7 @@ def test_parse_board_string_letter_revision() -> None:
 #   2: esp32h2_devkitm/esp32h2 (1 qualifier)
 #   3: esp32c6_devkitc/esp32c6/hpcore (2 qualifiers)
 #   4: adafruit_feather_nrf52840/nrf52840/sense/uf2 (3 qualifiers)
-#   5: rpi_pico2/rp2350a/m33/w/mcuboot (4 qualifiers, the deepest real case)
+#   5: rpi_pico2/rp2350a/m33_0/w/mcuboot (4 qualifiers, the deepest real case)
 # Revision always sits directly after the bare name, before any qualifiers --
 # matches Zephyr's own <board>@<revision>/<qualifiers> ordering, and must hold at
 # every depth, not just the shallow ones.
@@ -45,8 +45,8 @@ def test_parse_board_string_letter_revision() -> None:
             ["soc", "sense", "uf2"], "/soc/sense/uf2", id="4_segments_3_qualifiers"
         ),
         pytest.param(
-            ["soc", "m33", "w", "mcuboot"],
-            "/soc/m33/w/mcuboot",
+            ["soc", "m33_0", "w", "mcuboot"],
+            "/soc/m33_0/w/mcuboot",
             id="5_segments_4_qualifiers",
         ),
     ],
