@@ -25,6 +25,7 @@ from esphome.components.zephyr.const import (
     KEY_BOARD_EDT_CACHE,
     KEY_BOARD_LOOKUP_CACHE,
     KEY_BOARD_ROOT,
+    KEY_MODULE_OVERRIDES,
     KEY_SHIELD_ROOT,
     KEY_SHIELDS,
     KEY_SNIPPET_ROOT,
@@ -2132,6 +2133,8 @@ def board_table(
                 KEY_SHIELDS: [],
                 KEY_SNIPPETS: [],
                 KEY_APP_OVERLAY: None,
+                "sdk_source": None,
+                KEY_MODULE_OVERRIDES: {},
             }
         )
         CORE.data[KEY_CORE] = {
@@ -2217,13 +2220,16 @@ def test_lookups_read_the_devicetree_without_a_table_for_the_platform(
         (KEY_SHIELDS, ["a_shield"]),
         (KEY_SNIPPETS, ["a_snippet"]),
         (KEY_APP_OVERLAY, "/ { };"),
+        # A fork or another module may change the board at the same version
+        ("sdk_source", {"type": "local", "path": "/zephyr"}),
+        (KEY_MODULE_OVERRIDES, {"hal_stm32": "v1.0.0"}),
     ],
 )
 def test_lookups_read_the_devicetree_of_a_changed_board(
     board_table: Callable[..., FakeEdt], key: str, value: object
 ) -> None:
-    """board_source:, shields:, snippets: and an app overlay can change what the
-    stock board's table says."""
+    """board_source:, shields:, snippets:, an app overlay, framework: source: and
+    framework: modules: can change what the stock board's table says."""
     board_table()
     CORE.data[KEY_ZEPHYR][key] = value
     assert _lookups(BOARD) == ("rng2", ("wwdg", False), ["usart1", "usart3"])

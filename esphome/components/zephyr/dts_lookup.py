@@ -27,6 +27,7 @@ from .const import (
     KEY_BOARD_EDT_CACHE,
     KEY_BOARD_LOOKUP_CACHE,
     KEY_BOARD_ROOT,
+    KEY_MODULE_OVERRIDES,
     KEY_SHIELDS,
     KEY_SNIPPETS,
     KEY_ZEPHYR,
@@ -409,18 +410,22 @@ def _board_table_row(board: str) -> Mapping[str, Any] | None:
     """The row of `board` in the platform's generated table for this build's
     framework type, <framework_type>_boards.py, made from its devicetree at the
     table's VERSION; None when the table has no row for the board and variant, or
-    this build uses another version, has no table, or changes the board with
-    board_source:, shields:, snippets: or an app overlay."""
+    this build uses another version, has no table, or may change the board with
+    board_source:, shields:, snippets:, an app overlay, framework: source: or
+    framework: modules:."""
     from . import zephyr_data, zephyr_manifest, zephyr_variant
 
     if (variant := zephyr_variant()) is None:
         return None
     data = zephyr_data()
     if (
-        data[KEY_BOARD_ROOT] is not None
+        any(
+            data[key] is not None
+            for key in (KEY_BOARD_ROOT, KEY_APP_OVERLAY, "sdk_source")
+        )
         or data[KEY_SHIELDS]
         or data[KEY_SNIPPETS]
-        or data[KEY_APP_OVERLAY] is not None
+        or data[KEY_MODULE_OVERRIDES]
     ):
         return None
     name = (
