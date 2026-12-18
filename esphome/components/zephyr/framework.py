@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import time
 from typing import TYPE_CHECKING
@@ -13,7 +14,15 @@ from typing import TYPE_CHECKING
 import yaml
 
 from esphome.build_helpers.tools_cache import ZEPHYR_TOOLS_CACHE, tools_cache_path
-from esphome.const import CONF_PATH, CONF_REF, CONF_TYPE, CONF_URL, TYPE_LOCAL
+from esphome.const import (
+    CONF_ENVIRONMENT_VARIABLES,
+    CONF_ESPHOME,
+    CONF_PATH,
+    CONF_REF,
+    CONF_TYPE,
+    CONF_URL,
+    TYPE_LOCAL,
+)
 from esphome.core import CORE, EsphomeError
 from esphome.framework_helpers import (
     get_python_env_executable_path,
@@ -47,6 +56,14 @@ _REQUIREMENTS: Path = Path(__file__).parent / "requirements.txt"
 # The SDK versions in use are unknown; a partial download untouched this long has no owner,
 # so a download interrupted more than a day ago starts over
 _STALE_DOWNLOAD_AGE: int = 24 * 60 * 60
+# The build's tools keep their own settings there; Python takes the home folder from
+# USERPROFILE on Windows
+_HOME_VAR: str = "USERPROFILE" if os.name == "nt" else "HOME"
+# The shell's variables the build keeps. On Windows, Python and sockets need
+# SYSTEMROOT and the compiler writes its temporary files to TEMP or TMP
+_SHELL_VARS: tuple[str, ...] = (
+    (_HOME_VAR, "SYSTEMROOT", "TEMP", "TMP") if os.name == "nt" else (_HOME_VAR,)
+)
 
 
 def get_zephyr_tools_path() -> Path:
@@ -117,16 +134,50 @@ def get_build_paths(manifest: "ZephyrManifest", version: str) -> tuple[Path, Pat
 def get_build_env(
     python_executable: Path, framework_path: Path, sdk_path: Path, ccache: str | None
 ) -> dict[str, str]:
-    """The environment west builds in, as on nrf52. ZEPHYR_BASE is this build's
+    """The environment west builds in: the home folder (on Windows also the system
+    and temporary folders), esphome.environment_variables and ESPHome's own
+    variables. Nothing else from the shell, so no shell variable changes the
+    devicetree or the build without ESPHome seeing it. ZEPHYR_BASE is this build's
     zephyr/ folder, which a local checkout need not name zephyr."""
-    env = os.environ.copy()
-    env["PATH"] = str(python_executable.parent) + os.pathsep + env.get("PATH", "")
+    env = {name: value for name in _SHELL_VARS if (value := os.environ.get(name))}
+    env.update(CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES])
+    env["PATH"] = os.pathsep.join(
+        filter(None, (str(python_executable.parent), env.get("PATH")))
+    )
+    if build_workspace()[0].framework_type != "zephyr":
+        # Their Zephyr's CMake ignores <PACKAGE>_ROOT, and west needs git to read their manifests
+        env["PATH"] = os.pathsep.join(
+            filter(None, (env["PATH"], os.environ.get("PATH")))
+        )
+    # Zephyr's find_package calls search <PACKAGE>_ROOT, which PATH no longer covers
+    search_path = os.pathsep.join(filter(None, (env["PATH"], os.environ.get("PATH"))))
+    for package, program in (("DTC", "dtc"), ("GIT", "git")):
+        if (
+            f"{package}_ROOT" not in env
+            and (found := shutil.which(program, path=search_path)) is not None
+        ):
+            env[f"{package}_ROOT"] = str(Path(found).parent)
+    if ccache is not None:
+        env["CCACHE_ROOT"] = str(Path(ccache).parent)
     env["ZEPHYR_BASE"] = str(get_zephyr_base())
     # The SDK sits in the esphome cache, off CMake's search path
     env["ZEPHYR_SDK_INSTALL_DIR"] = str(sdk_path)
     env["ZEPHYR_TOOLCHAIN_VARIANT"] = "zephyr"
+    # Files that don't exist: west reads only the workspace's own settings, so the
+    # user's ~/.westconfig and the system's can't change the build unseen
+    for scope in ("GLOBAL", "SYSTEM"):
+        env[f"WEST_CONFIG_{scope}"] = str(
+            framework_path / ".west" / f"no-{scope.lower()}-config"
+        )
     add_ccache_env(env, ccache, ZEPHYR_TOOLS_CACHE)
     return env
+
+
+def add_shell_env(env: dict[str, str]) -> dict[str, str]:
+    """``env`` with the shell's variables behind it, for flashing and downloads: the flash
+    tools are on the shell's PATH, and the network settings are its variables."""
+    path = os.pathsep.join(filter(None, (env["PATH"], os.environ.get("PATH"))))
+    return {**os.environ, **env, "PATH": path}
 
 
 def _source_cache_key(

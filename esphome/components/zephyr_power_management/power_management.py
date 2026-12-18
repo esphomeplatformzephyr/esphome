@@ -125,11 +125,10 @@ async def to_code(config: ConfigType) -> None:
             zephyr.zephyr_add_prj_conf("CPU_FREQ_LOG_LEVEL_DBG", True)
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     entries = fv.full_config.get().get(power_management.DOMAIN, [])
     if sum(entry.get(CONF_PLATFORM) == DOMAIN for entry in entries) > 1:
         raise cv.Invalid(f"Only one {DOMAIN} instance is allowed")
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

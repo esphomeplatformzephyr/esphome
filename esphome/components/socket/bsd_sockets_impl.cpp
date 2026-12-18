@@ -17,7 +17,7 @@ namespace esphome::socket {
 ESPHOME_LOG_TAG(TAG, "socket");
 #endif
 
-BSDSocketImpl::BSDSocketImpl(int fd, bool monitor_loop) {
+void BSDSocketImpl::attach_(int fd, bool monitor_loop) {
   this->fd_ = fd;
   if (this->fd_ < 0)
     return;
@@ -55,6 +55,7 @@ int BSDSocketImpl::close() {
 #elif defined(USE_HOST)
   if (this->loop_monitored_) {
     wake_unregister_fd(this->fd_);
+    this->loop_monitored_ = false;  // a reopen without monitoring must not inherit it
   }
 #endif
   int ret = ::close(this->fd_);
@@ -91,10 +92,10 @@ size_t BSDSocketImpl::getsockname_to(std::span<char, SOCKADDR_STR_LEN> buf) {
   return format_sockaddr_to(reinterpret_cast<struct sockaddr *>(&storage), len, buf);
 }
 
-// Helper to create a socket with optional monitoring
-static std::unique_ptr<BSDSocketImpl> create_socket(int domain, int type, int protocol, bool loop_monitored = false) {
-  int ret = ::socket(domain, type, protocol);
-  if (ret == -1) {
+bool BSDSocketImpl::open(int domain, int type, int protocol, bool monitor_loop) {
+  this->close();
+  int fd = ::socket(domain, type, protocol);
+  if (fd == -1) {
 #if defined(USE_ZEPHYR) && !defined(CONFIG_NET_TCP)
     static bool logged = false;
     if (type == SOCK_STREAM && !logged) {
@@ -102,16 +103,25 @@ static std::unique_ptr<BSDSocketImpl> create_socket(int domain, int type, int pr
       ESP_LOGE(TAG, "TCP stack not built; the component must register its socket with socket.consume_sockets");
     }
 #endif
-    return nullptr;
+    return false;
   }
 #if USE_NETWORK_IPV4 && USE_NETWORK_IPV6
   // The default varies by stack; Zephyr's IPv6-only default would refuse IPv4 clients.
   if (domain == AF_INET6) {
     int v6only = 0;
-    ::setsockopt(ret, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only));
+    ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only));
   }
 #endif
-  return make_unique<BSDSocketImpl>(ret, loop_monitored);
+  this->attach_(fd, monitor_loop);
+  return true;
+}
+
+// Helper to create a socket with optional monitoring
+static std::unique_ptr<BSDSocketImpl> create_socket(int domain, int type, int protocol, bool loop_monitored = false) {
+  auto sock = make_unique<BSDSocketImpl>();
+  if (!sock->open(domain, type, protocol, loop_monitored))
+    return nullptr;
+  return sock;
 }
 
 std::unique_ptr<Socket> socket(int domain, int type, int protocol) {

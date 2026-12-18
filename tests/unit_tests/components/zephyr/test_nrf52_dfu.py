@@ -13,6 +13,8 @@ from esphome.components.nrf.zephyr_variants import nrf52
 from esphome.components.zephyr import reset_over_usb, upload_program
 from esphome.components.zephyr.const import KEY_ZEPHYR
 from esphome.const import (
+    CONF_ENVIRONMENT_VARIABLES,
+    CONF_ESPHOME,
     CONF_FRAMEWORK,
     CONF_OTA,
     CONF_PLATFORM,
@@ -36,6 +38,7 @@ def _nrf52_state(tmp_path: Path, bootloader: str = V6) -> None:
         KEY_TARGET_PLATFORM: PLATFORM_NRF,
     }
     CORE.config_path = tmp_path / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
     CORE.build_path = tmp_path / "build"
 
 

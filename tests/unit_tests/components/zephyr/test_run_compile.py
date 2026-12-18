@@ -14,7 +14,7 @@ from esphome.components.zephyr.const import (
     KEY_SHIELDS,
     KEY_SNIPPETS,
 )
-from esphome.const import KEY_CORE, Toolchain
+from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME, KEY_CORE, Toolchain
 from esphome.core import CORE, EsphomeError
 
 
@@ -23,6 +23,7 @@ def build(tmp_path: Path) -> Iterator[MagicMock]:
     """run_compile on an STM32C5 config, with the install, the toolchain and west mocked."""
     CORE.data[KEY_CORE] = {}
     CORE.config_path = tmp_path / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
     CORE.build_path = tmp_path / "build"
     CORE.name = "test"
     stm32.CONFIG_SCHEMA({"variant": "STM32C5", "board": "xiao_stm32c5"})

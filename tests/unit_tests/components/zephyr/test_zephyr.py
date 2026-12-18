@@ -80,6 +80,8 @@ from esphome.components.zephyr.variants import (
 )
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_ENVIRONMENT_VARIABLES,
+    CONF_ESPHOME,
     CONF_FRAMEWORK,
     CONF_ID,
     CONF_NAME,
@@ -1895,6 +1897,7 @@ def test_upload_program_resolves_variant_and_flashes(tmp_path: Path) -> None:
         KEY_TARGET_PLATFORM: PLATFORM_ESP32,
     }
     CORE.config_path = tmp_path / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
     CORE.build_path = tmp_path / "build"
 
     with (

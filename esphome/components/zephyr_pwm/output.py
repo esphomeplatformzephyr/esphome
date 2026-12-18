@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from esphome import pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import output
 from esphome.components.nrf52.const import DEFAULT_PWM, VARIANT_PWM, VariantPWM
@@ -400,3 +400,15 @@ async def to_code(config: ConfigType) -> None:
     )
     await cg.register_component(var, config)
     await output.register_output(var, config)
+
+
+automation.register_apply_action(
+    "output.zephyr_pwm.set_frequency",
+    cv.Schema(
+        {
+            cv.Required(CONF_ID): cv.use_id(ZephyrPWMChannel),
+            cv.Required(CONF_FREQUENCY): cv.templatable(validate_frequency),
+        }
+    ),
+    automation.ApplyField(CONF_FREQUENCY, "update_frequency", cg.float_),
+)

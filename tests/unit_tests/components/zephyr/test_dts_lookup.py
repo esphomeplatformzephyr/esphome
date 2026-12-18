@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Hashable
 import json
 import logging
 import os
@@ -14,12 +14,11 @@ import sys
 import time
 from types import ModuleType, SimpleNamespace
 from typing import Any
-from unittest import mock
 
 import pytest
 
 from esphome.components import zephyr
-from esphome.components.zephyr import dts_lookup
+from esphome.components.zephyr import dts_lookup, framework
 from esphome.components.zephyr.const import (
     KEY_APP_OVERLAY,
     KEY_BOARD_EDT_CACHE,
@@ -152,9 +151,10 @@ class _Step:
             "esphome.components.zephyr.zephyr_variant",
             lambda: SimpleNamespace(toolchain=TOOLCHAIN),
         )
-        monkeypatch.setattr(
-            dts_lookup, "build_workspace", lambda: (ZEPHYR_MAINLINE, "v4.5.0")
-        )
+        for module in (dts_lookup, framework):
+            monkeypatch.setattr(
+                module, "build_workspace", lambda: (ZEPHYR_MAINLINE, "v4.5.0")
+            )
         monkeypatch.setattr(
             dts_lookup, "get_build_paths", lambda *_: (self.python, self.workspace)
         )
@@ -212,7 +212,7 @@ def touch(path: Path, offset: float) -> None:
 
 
 @pytest.fixture
-def step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Step]:
+def step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Step:
     CORE.data[KEY_ZEPHYR] = {
         KEY_BOARD_EDT_CACHE: {},
         KEY_BOARD_ROOT: None,
@@ -222,9 +222,7 @@ def step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Step]:
         KEY_SNIPPET_ROOT: None,
         KEY_APP_OVERLAY: None,
     }
-    # The lookup sets the configured environment variables in os.environ
-    with mock.patch.dict(os.environ):
-        yield _Step(tmp_path, monkeypatch)
+    return _Step(tmp_path, monkeypatch)
 
 
 def test_get_edt_runs_zephyrs_dts_step(step: _Step) -> None:
@@ -324,13 +322,9 @@ def test_get_edt_with_a_relative_build_path(
     assert cmd[cmd.index("-B") + 1] == str(build_dir)
 
 
-def test_get_edt_uses_the_configured_environment(
-    step: _Step, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """esphome.environment_variables reach the step before core sets them; as in the
-    build, they win over the process environment and ESPHome's own variables win
+def test_get_edt_uses_the_configured_environment(step: _Step) -> None:
+    """esphome.environment_variables reach the step; ESPHome's own variables win
     over them."""
-    monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "process.overlay")
     _configured_env().update(
         EXTRA_DTC_OVERLAY_FILE="configured.overlay",
         ZEPHYR_TOOLCHAIN_VARIANT="gnuarmemb",
@@ -523,8 +517,8 @@ def _board_aliases(relative: bool) -> Callable[[_Step], Path]:
 
     def _setup(step: _Step) -> Path:
         aliases = step.workspace / "aliases.cmake"
-        step.monkeypatch.setenv(
-            "ZEPHYR_BOARD_ALIASES", aliases.name if relative else str(aliases)
+        _configured_env()["ZEPHYR_BOARD_ALIASES"] = (
+            aliases.name if relative else str(aliases)
         )
         return aliases
 
@@ -639,10 +633,6 @@ def _edit_args(**changes: Any) -> None:
         ),
         (lambda s: _edit_args(cmd=[]), "the board or CMake arguments changed$"),
         (
-            lambda s: s.monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "b.overlay"),
-            "the environment changed$",
-        ),
-        (
             lambda s: _configured_env().update(EXTRA_DTC_OVERLAY_FILE="b.overlay"),
             "the environment changed$",
         ),
@@ -749,38 +739,21 @@ def test_get_edt_drops_the_bindings_list_of_an_earlier_run(step: _Step) -> None:
     assert len(step.calls) == 2
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "PWD",
-        "OLDPWD",
-        "HOSTNAME",
-        "SHLVL",
-        "_",
-        "SSH_CONNECTION",
-        "VSCODE_IPC_HOOK_CLI",
-        "WSL_INTEROP",
-        "TERM_SESSION_ID",
-        "WT_SESSION",
-        "EFC_1404_1592913036",
-    ],
-)
-def test_get_edt_reuses_across_sessions(
-    step: _Step, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    """Session variables Zephyr doesn't read don't cause a rerun."""
-    monkeypatch.setenv(name, "first session")
-    get_edt(BOARD)
-    monkeypatch.setenv(name, "second session")
-    _second_build()
-    assert len(step.calls) == 1
-
-
-def test_get_edt_saves_no_environment_values(
+def test_get_edt_ignores_the_shell_environment(
     step: _Step, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A shell variable neither reaches the step nor causes a rerun."""
+    monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "first.overlay")
+    get_edt(BOARD)
+    monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "second.overlay")
+    _second_build()
+    [(_, kwargs)] = step.calls
+    assert "EXTRA_DTC_OVERLAY_FILE" not in kwargs["env"]
+
+
+def test_get_edt_saves_no_environment_values(step: _Step) -> None:
     """Only a hash of the environment is written; it may hold secrets."""
-    monkeypatch.setenv("SOME_TOKEN", "secret-value")
+    _configured_env().update(SOME_TOKEN="secret-value")
     get_edt(BOARD)
     assert "secret-value" not in _args_file().read_text()
 

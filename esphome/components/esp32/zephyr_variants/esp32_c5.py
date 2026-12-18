@@ -96,6 +96,7 @@ def to_code(config: ConfigType) -> None:
 
     cg.add_build_flag("-DUSE_ZEPHYR_VARIANT_ESP32_C5")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Espressif")
     cg.add_define("ESPHOME_VARIANT", "ESP32C5")
     cg.add_define(ThreadModel.MULTI_ATOMICS)
     zephyr_setup_preferences()

@@ -133,6 +133,7 @@ def to_code(config: ConfigType) -> None:
 
     cg.add_build_flag("-DUSE_ZEPHYR_VARIANT_EFR32MG24")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Silicon Labs")
     cg.add_define("ESPHOME_VARIANT", "EFR32MG24")
     cg.add_define(ThreadModel.MULTI_ATOMICS)
     zephyr_setup_preferences()

@@ -77,11 +77,10 @@ def _partition_address() -> int:
     return flash_size - PARTITION_SIZE
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Zephyr RTOS takes the partition from the devicetree instead
     if CORE.is_nrf52:
         _partition_address()
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

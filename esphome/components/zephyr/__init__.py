@@ -2065,6 +2065,7 @@ def zephyr_west_install() -> tuple[Path, Path, dict[str, str]]:
     """Install the workspace; west's python, the workspace, and the environment west
     runs in, for flashing."""
     from .framework import (
+        add_shell_env,
         build_workspace,
         check_and_install,
         get_build_env,
@@ -2079,7 +2080,7 @@ def zephyr_west_install() -> tuple[Path, Path, dict[str, str]]:
     return (
         python_bin,
         framework_path,
-        get_build_env(python_bin, framework_path, sdk_path, None),
+        add_shell_env(get_build_env(python_bin, framework_path, sdk_path, None)),
     )
 
 
@@ -2211,6 +2212,7 @@ def run_compile(args: object, config: ConfigType) -> bool:
         west_build_command,
     )
     from .framework import (
+        add_shell_env,
         build_workspace,
         check_and_install,
         get_build_env,
@@ -2248,7 +2250,12 @@ def run_compile(args: object, config: ConfigType) -> bool:
         blob_specs.append(variant.blobs)
     for module, allow_regex, sentinel_name in blob_specs:
         run_west_blobs_fetch(
-            python_executable, framework_path, env, module, allow_regex, sentinel_name
+            python_executable,
+            framework_path,
+            add_shell_env(env),
+            module,
+            allow_regex,
+            sentinel_name,
         )
     modules = resolve_zephyr_modules()
     # Modules join the build like a converted PlatformIO library, not the workspace

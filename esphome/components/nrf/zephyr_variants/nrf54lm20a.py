@@ -151,6 +151,7 @@ def to_code(config: ConfigType) -> None:
 
     cg.add_build_flag("-DUSE_ZEPHYR_VARIANT_NRF54LM20A")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Nordic Semiconductor")
     cg.add_define("ESPHOME_VARIANT", "NRF54LM20A")
     cg.add_define(ThreadModel.MULTI_ATOMICS)
     zephyr_setup_preferences("ZMS")
