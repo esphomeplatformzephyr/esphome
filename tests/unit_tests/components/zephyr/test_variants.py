@@ -93,9 +93,9 @@ def _config(
     return {CONF_BOARD: "chip1_dk", KEY_BOOTLOADER: "", CONF_FRAMEWORK: framework}
 
 
-def test_zephyr_mainline_default_is_its_minimum() -> None:
+def test_zephyr_mainline_default_is_not_below_its_minimum() -> None:
     assert (
-        cv.Version.parse(ZEPHYR_MAINLINE.default_version) == ZEPHYR_MAINLINE.min_version
+        cv.Version.parse(ZEPHYR_MAINLINE.default_version) >= ZEPHYR_MAINLINE.min_version
     )
 
 

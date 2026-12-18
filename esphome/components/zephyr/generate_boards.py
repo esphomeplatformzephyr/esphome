@@ -83,6 +83,8 @@ VERSION = {version}
 
 # gen_edt.py's arguments that name the run's own files; the reader passes its own
 _RUN_FILE_ARGS = ("--dts", "--dts-out", "--edt-pickle-out")
+# Of a generated line, as ruff's
+_LINE_LENGTH = 88
 # The earliest time a zip can hold, so the same devicetrees make the same file
 _ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 
@@ -375,9 +377,9 @@ def render_boards(framework_type: str, files: BoardFiles) -> str:
         {f"VARIANT_{board.variant}" for board in files.boards.values()},
         key=_natural_key,
     )
-    if len(variants) == 1:
-        imports = f"from ..const import {variants[0]}"
-    else:
+    # As ruff's isort writes it: one line when it fits, else one name per line
+    imports = f"from ..const import {', '.join(variants)}"
+    if len(imports) > _LINE_LENGTH:
         names = "".join(f"    {variant},\n" for variant in variants)
         imports = f"from ..const import (\n{names})"
     lines = ["BOARDS: dict[str, dict[str, str]] = {"]

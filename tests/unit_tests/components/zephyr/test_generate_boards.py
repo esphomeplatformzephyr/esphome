@@ -4,6 +4,7 @@ from collections.abc import Callable
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -530,8 +531,40 @@ def test_render_boards_with_several_variants() -> None:
         boards={"b": Board("B", "STM32F10", {}), "a/soc": Board("A", "STM32F4", {})}
     )
     assert (
-        "from ..const import (\n    VARIANT_STM32F4,\n    VARIANT_STM32F10,\n)\n"
+        "\nfrom ..const import VARIANT_STM32F4, VARIANT_STM32F10\n"
     ) in generate_boards.render_boards("zephyr", files)
+
+
+@pytest.mark.parametrize(
+    "variants",
+    [
+        ["STM32C5"],
+        # Too long for one line
+        ["STM32C5", "STM32F1", "STM32F4", "STM32L4", "STM32U5", "STM32WB55"],
+        # Sorted with numbers as numbers: NRF54L15 before NRF5340
+        ["NRF52", "NRF5340", "NRF54L15", "NRF54LM20A"],
+    ],
+)
+def test_render_boards_passes_ruff(tmp_path: Path, variants: list[str]) -> None:
+    # Board names with quotes, such as "ESP32-C6 LCD 1.47\""
+    names = ["B", 'LCD 1.47"', "Board's", "Board's 1.47\""]
+    boards = {
+        f"board{i}": Board(names[i % len(names)], variant, {})
+        for i, variant in enumerate(variants)
+    }
+    path = tmp_path / "zephyr_boards.py"
+    path.write_text(
+        generate_boards.render_boards("zephyr", _board_files(boards=boards))
+    )
+    config = str(Path(__file__).parents[4] / "pyproject.toml")
+    for command in (("format", "--check"), ("check",)):
+        result = subprocess.run(
+            [sys.executable, "-m", "ruff", *command, str(path), "--config", config],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.fixture
