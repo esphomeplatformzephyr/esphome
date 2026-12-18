@@ -104,7 +104,7 @@ ZEPHYR_MAINLINE: ZephyrManifest = ZephyrManifest(
         ),
     ),
     workspace_prefix="zephyr",
-    default_version="4.5.0",
+    default_version="4.5.1",
     min_version=cv.Version(4, 5, 0),
 )
 

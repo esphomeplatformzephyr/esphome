@@ -5,7 +5,7 @@ The boards of `framework: type: zephyr` at VERSION, by their `board:` name.
 
 from ..const import VARIANT_STM32C5
 
-VERSION = "4.5.0"
+VERSION = "4.5.1"
 
 BOARDS: dict[str, dict[str, str]] = {
     "nucleo_c542rc": {
