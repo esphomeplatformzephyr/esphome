@@ -77,6 +77,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # schema max.
     watchdog_max_timeout_ms=32000,
     die_temp_nodes=("die_temp", "adc1", "adc1_common"),
+    compatible_watchdogs=("st,stm32-watchdog",),
 )
 
 

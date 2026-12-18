@@ -57,6 +57,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     uart_valid_pins={"tx": _EUSART0_PINS, "rx": _EUSART0_PINS},
     # EUSART0 SPI pin macros aren't confirmed yet.
     spi_valid_pins={},
+    compatible_watchdogs=("silabs,wdog",),
 )
 
 

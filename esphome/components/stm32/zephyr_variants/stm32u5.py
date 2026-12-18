@@ -78,6 +78,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # 4095 x 1024 / 32000 =~ 131.04s real ceiling - let's use 60s, satisfying the generic 60s schema max.
     watchdog_max_timeout_ms=60000,
     die_temp_nodes=("die_temp", "adc1", "adc12_common"),
+    compatible_watchdogs=("st,stm32-watchdog",),
 )
 
 

@@ -80,6 +80,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     watchdog_max_timeout_ms=60000,
     die_temp_nodes=("die_temp", "adc1", "adc12_common"),
     soc_series="stm32c5x",
+    # Not st,stm32-window-watchdog: it can't hold the timeouts hal.cpp asks for
+    compatible_watchdogs=("st,stm32-watchdog",),
 )
 
 

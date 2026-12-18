@@ -113,6 +113,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     pwm_node_labels=["pwm1"],
     pwm_channels_per_block=2,
     pwm_pin_map=_PWM_PIN_MAP,
+    compatible_watchdogs=("renesas,ra-wdt",),
 )
 
 

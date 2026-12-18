@@ -203,6 +203,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
         "miso": _GPIO_MATRIX_PINS,
     },
     die_temp_nodes=("temp",),
+    compatible_watchdogs=("nordic,nrf-wdt",),
 )
 
 

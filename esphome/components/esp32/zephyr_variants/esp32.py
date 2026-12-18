@@ -108,6 +108,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
         "mosi": _OUTPUT_CAPABLE_PINS,
         "miso": _INPUT_CAPABLE_PINS,
     },
+    compatible_watchdogs=("espressif,esp32-watchdog",),
 )
 
 

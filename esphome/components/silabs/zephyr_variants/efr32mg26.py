@@ -94,6 +94,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
         "mosi": _GPIO_MATRIX_PINS,
         "miso": _GPIO_MATRIX_PINS,
     },
+    compatible_watchdogs=("silabs,gecko-wdog",),
 )
 
 

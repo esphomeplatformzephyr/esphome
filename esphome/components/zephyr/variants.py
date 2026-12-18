@@ -357,6 +357,9 @@ class ZephyrVariant:
     # The SoC selects HAS_POWEROFF, which deep_sleep's sys_poweroff() needs.
     # FAMILY_DEFAULT takes the family module's HAS_POWEROFF.
     has_poweroff: bool = FAMILY_DEFAULT
+    # Compatibles of the chip's main watchdog; the watchdog0 alias and the fallback
+    # only pick these. () = no watchdog
+    compatible_watchdogs: tuple[str, ...] = ()
 
     @property
     def manifests(self) -> tuple[ZephyrManifest, ...]:

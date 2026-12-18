@@ -151,6 +151,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # bootloader: option is exposed at all -- unlike
     # rp2040/efr32mg24, there's no upstream MCUboot-shaped board target to opt into
     # here without a fully custom partition overlay this fork doesn't provide yet.
+    compatible_watchdogs=("silabs,siwx91x-wdt",),
 )
 
 

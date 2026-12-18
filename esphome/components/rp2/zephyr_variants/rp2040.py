@@ -115,6 +115,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # RP2040-E1 -- real ceiling ~8.39s, below the generic 10s default.
     watchdog_max_timeout_ms=8000,
     die_temp_nodes=("die_temp", "adc"),
+    compatible_watchdogs=("raspberrypi,pico-watchdog",),
 )
 
 

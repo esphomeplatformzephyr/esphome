@@ -109,6 +109,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     # 60s schema max.
     watchdog_max_timeout_ms=16000,
     die_temp_nodes=("die_temp", "adc"),
+    compatible_watchdogs=("raspberrypi,pico-watchdog",),
 )
 
 

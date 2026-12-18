@@ -75,6 +75,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
         "miso": _GPIO_MATRIX_PINS,
     },
     die_temp_nodes=("coretemp",),
+    compatible_watchdogs=("espressif,esp32-watchdog",),
 )
 
 
