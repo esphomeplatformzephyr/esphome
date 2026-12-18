@@ -164,17 +164,17 @@ def test_picks_a_free_uart(
         (
             [_uart("usart2"), _uart("usart1")],
             ONE + "    port: usart2\n",
-            "uart 'a' uses USART2, which the logger writes to",
+            "uart 'a' can't use USART2: the logger uses it",
         ),
         (
             [_usb("cdc_acm_uart0"), _uart("usart1")],
             ONE + "    port: USB_CDC\n",
-            "uart 'a' uses USB_CDC, which the logger writes to",
+            "uart 'a' can't use USB_CDC: the logger uses it",
         ),
         (
             [_uart("usart2"), _uart("usart1")],
             TWO,
-            "no free UART for uart 'b': it has USART1, USART2, and the logger uses USART2",
+            "no free UART for uart 'b': it has USART1, USART2, the logger uses USART2",
         ),
         ([_uart("usart2")], ONE + "    port: UART0\n", "no 'UART0'.*: USART2$"),
     ],
@@ -233,3 +233,116 @@ def test_usb_uart_without_pins_is_not_warned_about(
     nodes = [_uart("uart0"), _usb("usb_serial", "disabled")]
     assert generate(ESP32, nodes, ONE) == ["usb_serial"]
     assert "no pinctrl configured" not in caplog.text
+
+
+def _ota(port: str) -> str:
+    """A logger on the board's console, and OTA on `port`."""
+    return (
+        "logger:\nota:\n  - platform: zephyr_mcumgr\n    transport:\n"
+        f"      hardware_uart: {port}"
+    )
+
+
+RP2_MCUBOOT = f"{RP2}\n    advanced:\n      bootloader: mcuboot"
+
+
+@pytest.mark.parametrize(
+    ("platform", "nodes", "port", "ota_label", "uart_label"),
+    [
+        # A UART of its own, in any case; a disabled one is enabled
+        (
+            ESP32,
+            [_uart("uart0"), _uart("uart1", "disabled"), _uart("lp_uart")],
+            "Uart1",
+            "uart1",
+            "lp_uart",
+        ),
+        # Shared with the logger
+        (ESP32, [_uart("uart0"), _uart("uart1")], "uart0", "uart0", "uart1"),
+        (
+            ESP32,
+            [_uart("uart0"), _usb("usb_serial"), _uart("uart1")],
+            "USB_SERIAL_JTAG",
+            "usb_serial",
+            "uart1",
+        ),
+        # All the names of a board's own USB port
+        *(
+            (
+                RP2_MCUBOOT,
+                [_uart("uart0"), _usb("board_cdc"), _uart("uart1")],
+                port,
+                "board_cdc",
+                "uart1",
+            )
+            for port in ("CDC", "usb_cdc", "BOARD_CDC")
+        ),
+        # A second USB port, which code generation adds
+        (
+            RP2_MCUBOOT,
+            [_uart("uart0"), _uart("uart1")],
+            "CDC1",
+            "cdc_acm_uart1",
+            "uart1",
+        ),
+    ],
+)
+def test_mcumgr_ota_keeps_its_uart(
+    generate,
+    platform: str,
+    nodes: list[FakeNode],
+    port: str,
+    ota_label: str,
+    uart_label: str,
+) -> None:
+    assert generate(platform, nodes, ONE, _ota(port)) == [uart_label]
+    overlay = zephyr_data()[KEY_OVERLAY][""]
+    assert f"zephyr,uart-mcumgr = &{ota_label};" in overlay
+    users = {
+        (id, user.name)
+        for id, users in zephyr_data()["cdc_acm_users"].items()
+        for user in users
+    }
+    if ota_label == "board_cdc":
+        assert (0, "zephyr_mcumgr") in users
+    elif ota_label == "cdc_acm_uart1":
+        assert (1, "zephyr_mcumgr") in users
+    else:
+        assert f'&{ota_label} {{ status = "okay"; }};' in overlay
+
+
+@pytest.mark.parametrize(
+    ("uarts", "port", "error"),
+    [
+        (
+            ONE + "    port: uart1\n",
+            "UART1",
+            "uart 'a' can't use UART1: zephyr_mcumgr OTA uses it",
+        ),
+        (
+            ONE,
+            "UART1",
+            "no free UART for uart 'a': it has .*zephyr_mcumgr OTA uses UART1, the logger",
+        ),
+        (ONE, "USART1", "no 'USART1'"),
+    ],
+)
+def test_mcumgr_ota_rejects(generate, uarts: str, port: str, error: str) -> None:
+    with pytest.raises(EsphomeError, match=error):
+        generate(ESP32, [_uart("uart0"), _uart("uart1")], uarts, _ota(port))
+
+
+@pytest.mark.parametrize(
+    ("port", "error"),
+    [
+        ("RTT0", "OTA can't run over RTT"),
+        ("USB_CDC", "'USB_CDC' is not available on this variant"),
+        ("'&uart1'", "is not a UART name"),
+    ],
+)
+def test_mcumgr_ota_validation_rejects(
+    generate, capsys: pytest.CaptureFixture[str], port: str, error: str
+) -> None:
+    with pytest.raises(AssertionError):
+        generate(ESP32, [_uart("uart0")], ONE, _ota(port))
+    assert error in capsys.readouterr().out

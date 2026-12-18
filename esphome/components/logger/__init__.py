@@ -246,28 +246,34 @@ def uart_selection(value: Any) -> str:
             return cv.one_of(UART0, upper=True)(value)
         return cv.one_of(*UART_SELECTION_NRF52, upper=True)(value)
     if CORE.using_toolchain_zephyr:
-        from esphome.components.zephyr import (
-            RTT_PORTS,
-            validate_rtt_port,
-            zephyr_usb_uart_type,
-        )
-
         port = cv.string_strict(value).upper()
-        if port in RTT_PORTS:
-            return validate_rtt_port(port)
         if port in CONSOLE_BACKENDS:
             return _console_backend(port)
-        if port in (USB_CDC, USB_SERIAL_JTAG):
-            if ZEPHYR_USB_UARTS.get(zephyr_usb_uart_type()) != port:
-                raise cv.Invalid(f"This chip has no {port}")
-            return port
-        # Code generation checks the name against the board's devicetree
-        if not ZEPHYR_UART_RE.fullmatch(port):
-            raise cv.Invalid(
-                f"'{value}' is not a UART name; use the board's own, such as USART2"
-            )
-        return port
+        return validate_zephyr_uart(port)
     raise NotImplementedError
+
+
+def validate_zephyr_uart(value: Any) -> str:
+    """Validate the name of a UART on Zephyr RTOS, in any case."""
+    from esphome.components.zephyr import (
+        RTT_PORTS,
+        validate_rtt_port,
+        zephyr_usb_uart_type,
+    )
+
+    port = cv.string_strict(value).upper()
+    if port in RTT_PORTS:
+        return validate_rtt_port(port)
+    if port in (USB_CDC, USB_SERIAL_JTAG):
+        if ZEPHYR_USB_UARTS.get(zephyr_usb_uart_type()) != port:
+            raise cv.Invalid(f"This chip has no {port}")
+        return port
+    # Code generation checks the name against the board's devicetree
+    if not ZEPHYR_UART_RE.fullmatch(port):
+        raise cv.Invalid(
+            f"'{value}' is not a UART name; use the board's own, such as USART2"
+        )
+    return port
 
 
 def _console_backend(value: str) -> str:
@@ -727,10 +733,9 @@ def _zephyr_port(config: ConfigType) -> str:
     return USB_SERIAL_JTAG if port == ZEPHYR_USB_SERIAL else port
 
 
-def zephyr_uart_label() -> str | None:
-    """The devicetree label of the UART a Zephyr RTOS build logs to, for code
-    generation. None without a logger, with serial logging off or on a console
-    without a UART."""
+def zephyr_port_label(port: str) -> str:
+    """The devicetree label of a UART that validate_zephyr_uart() accepted, for code
+    generation."""
     from esphome.components.zephyr import (
         resolve_uart_node_label,
         rtt_channel,
@@ -739,20 +744,26 @@ def zephyr_uart_label() -> str | None:
     )
     from esphome.components.zephyr.const import KEY_BOARD
 
-    config = CORE.config.get(DOMAIN)
-    if config is None or config[CONF_BAUD_RATE] == 0:
-        return None
-    port = _zephyr_port(config)
-    if port in CONSOLE_BACKENDS:
-        return None
     if (channel := rtt_channel(port)) is not None:
         return f"rtt{channel}"
     if port == USB_CDC:
+        # The board's own, or one that code generation adds
         return zephyr_cdc_acm_label(0)
     return resolve_uart_node_label(
         zephyr_data()[KEY_BOARD],
         ZEPHYR_USB_SERIAL if port == USB_SERIAL_JTAG else port,
     )
+
+
+def zephyr_uart_label() -> str | None:
+    """The devicetree label of the UART a Zephyr RTOS build logs to, for code
+    generation. None without a logger, with serial logging off or on a console
+    without a UART."""
+    config = CORE.config.get(DOMAIN)
+    if config is None or config[CONF_BAUD_RATE] == 0:
+        return None
+    port = _zephyr_port(config)
+    return None if port in CONSOLE_BACKENDS else zephyr_port_label(port)
 
 
 def _zephyr_uart_to_code(port: str, is_default: bool) -> None:

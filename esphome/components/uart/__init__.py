@@ -509,31 +509,9 @@ def maybe_empty_debug(value: ConfigType | None) -> ConfigType:
 
 def validate_port(value):
     if CORE.using_toolchain_zephyr:
-        from esphome.components.logger import (
-            USB_CDC,
-            USB_SERIAL_JTAG,
-            ZEPHYR_UART_RE,
-            ZEPHYR_USB_UARTS,
-        )
-        from esphome.components.zephyr import (
-            RTT_PORTS,
-            validate_rtt_port,
-            zephyr_usb_uart_type,
-        )
+        from esphome.components.logger import validate_zephyr_uart
 
-        port = cv.string_strict(value).upper()
-        if port in RTT_PORTS:
-            return validate_rtt_port(port)
-        if port in (USB_CDC, USB_SERIAL_JTAG):
-            if ZEPHYR_USB_UARTS.get(zephyr_usb_uart_type()) != port:
-                raise cv.Invalid(f"This chip has no {port}")
-            return port
-        # Code generation checks the name against the board's devicetree
-        if not ZEPHYR_UART_RE.fullmatch(port):
-            raise cv.Invalid(
-                f"'{value}' is not a UART name; use the board's own, such as USART2"
-            )
-        return port
+        return validate_zephyr_uart(value)
     if not re.match(r"^/(?:[^/]+/)[^/]+$", value):
         raise cv.Invalid("Port must be a valid device path")
     return value
@@ -887,25 +865,6 @@ async def debug_to_code(config: ConfigType, parent: cg.MockObj) -> None:
     cg.add_define("USE_UART_DEBUGGER")
 
 
-def _zephyr_port_label(board: str, port: str) -> str:
-    """The devicetree label of a `port:`."""
-    from esphome.components.logger import USB_CDC, USB_SERIAL_JTAG, ZEPHYR_USB_SERIAL
-    from esphome.components.zephyr import (
-        resolve_uart_node_label,
-        rtt_channel,
-        zephyr_cdc_acm_label,
-    )
-
-    if (channel := rtt_channel(port)) is not None:
-        return f"rtt{channel}"
-    if port == USB_CDC:
-        # The board's own, or one that code generation adds
-        return zephyr_cdc_acm_label(0)
-    return resolve_uart_node_label(
-        board, ZEPHYR_USB_SERIAL if port == USB_SERIAL_JTAG else port
-    )
-
-
 def _zephyr_can_use(board: str, label: str, config: ConfigType) -> bool:
     """Whether an entry without `port:` can take the UART `label`."""
     from esphome.components.zephyr import (
@@ -932,42 +891,48 @@ def _zephyr_can_use(board: str, label: str, config: ConfigType) -> bool:
 
 def _zephyr_uart_labels(board: str) -> dict[str, str]:
     """The devicetree label of every `uart:` entry, by id. One without `port:` takes the
-    first UART, enabled ones first, that neither the logger nor another entry uses."""
-    from esphome.components.logger import zephyr_uart_label
+    first UART, enabled ones first, that the logger, OTA and the other entries leave."""
+    from esphome.components.logger import zephyr_port_label, zephyr_uart_label
     from esphome.components.zephyr import get_uart_controller_labels, rtt_channel
+    from esphome.components.zephyr_mcumgr.ota import zephyr_ota_uart_label
 
-    logger_label = zephyr_uart_label()
+    reserved = {
+        label: user
+        for label, user in (
+            (zephyr_ota_uart_label(), "zephyr_mcumgr OTA"),
+            (zephyr_uart_label(), "the logger"),
+        )
+        if label is not None
+    }
     entries = CORE.config[DOMAIN]
     labels: dict[str, str] = {}
     for entry in entries:
         if (port := entry.get(CONF_PORT)) is None:
             continue
-        label = _zephyr_port_label(board, port)
+        label = zephyr_port_label(port)
         # claim_rtt_channel() reports a shared RTT channel
-        if label == logger_label and rtt_channel(port) is None:
+        if label in reserved and rtt_channel(port) is None:
             raise EsphomeError(
-                f"uart '{entry[CONF_ID]}' uses {port}, which the logger writes to; "
-                "choose another port: or set the logger's hardware_uart: or baud_rate: 0"
+                f"uart '{entry[CONF_ID]}' can't use {port}: {reserved[label]} uses it; "
+                "choose another port:"
             )
         labels[str(entry[CONF_ID])] = label
     for entry in entries:
         if CONF_PORT in entry:
             continue
-        taken = {logger_label, *labels.values()}
+        taken = {*reserved, *labels.values()}
         uarts = get_uart_controller_labels(board)
         label = next(
             (x for x in uarts if x not in taken and _zephyr_can_use(board, x, entry)),
             None,
         )
         if label is None:
+            users = "".join(
+                f", {user} uses {label.upper()}" for label, user in reserved.items()
+            )
             raise EsphomeError(
                 f"Board '{board}' has no free UART for uart '{entry[CONF_ID]}': it has "
-                f"{', '.join(x.upper() for x in uarts) or 'none'}"
-                + (
-                    f", and the logger uses {logger_label.upper()}"
-                    if logger_label
-                    else ""
-                )
+                f"{', '.join(x.upper() for x in uarts) or 'none'}{users}"
             )
         labels[str(entry[CONF_ID])] = label
     return labels

@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from esphome import pins
 import esphome.codegen as cg
@@ -30,6 +31,7 @@ from esphome.components.zephyr import (
     zephyr_claim_cdc_acm,
     zephyr_data,
     zephyr_framework_type,
+    zephyr_setup_uart_pinctrl,
     zephyr_variant,
     zephyr_variant_name as zephyr_variant_name,
 )
@@ -48,12 +50,15 @@ from esphome.const import (
     CONF_ID,
     CONF_INVERTED,
     CONF_NUMBER,
+    CONF_OTA,
     CONF_PIN,
+    CONF_PLATFORM,
     CONF_STATUS,
 )
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, EsphomeError, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 import esphome.final_validate as fv
+from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,7 +105,24 @@ UARTS = {
     "UART0": ("uart0", -1),
     "UART1": ("uart1", -1),
 }
-CDC_IDS = {"CDC": 0, "CDC1": 1}
+CDC_IDS = {"CDC": 0, "CDC1": 1, "USB_CDC": 0}
+
+
+@schema_extractor("one_of")
+def _validate_hardware_uart(value: Any) -> str:
+    if value is SCHEMA_EXTRACT:
+        return list(UARTS)
+    if not CORE.using_toolchain_zephyr:
+        return cv.one_of(*UARTS, upper=True)(value)
+    from esphome.components.logger import validate_zephyr_uart
+    from esphome.components.zephyr import rtt_channel
+
+    port = cv.string_strict(value).upper()
+    if port in CDC_IDS:
+        return port
+    if rtt_channel(port) is not None:
+        raise cv.Invalid("OTA can't run over RTT")
+    return validate_zephyr_uart(port)
 
 
 def _validate_platform(conf: ConfigType) -> ConfigType:
@@ -125,7 +147,7 @@ def _validate_platform(conf: ConfigType) -> ConfigType:
     ):
         raise cv.Invalid(
             f"'{hw_uart}' is not available on this variant -- it has no USB "
-            f"peripheral. Use 'UART0'/'UART1', or 'ble: true', instead.",
+            f"peripheral. Use one of the board's UARTs, or 'ble: true', instead.",
             [CONF_TRANSPORT, CONF_HARDWARE_UART],
         )
     if CONF_STATUS in conf and not CORE.is_nrf52:
@@ -147,7 +169,7 @@ CONFIG_SCHEMA = cv.All(
                     cv.Optional(CONF_UDP, default=False): cv.boolean,
                     cv.Optional(
                         CONF_HARDWARE_UART,
-                    ): cv.one_of(*UARTS, upper=True),
+                    ): _validate_hardware_uart,
                 }
             ),
             **SWAP_METHOD_SCHEMA,
@@ -207,14 +229,43 @@ def _final_validate(config: ConfigType) -> None:
             "needs one flash over USB after enabling or disabling it; an OTA update alone leaves "
             "the installed MCUboot with the old slot layout"
         )
-    if (uart := config[CONF_TRANSPORT].get(CONF_HARDWARE_UART)) is not None:
-        cdc_id = UARTS[uart][1]
-        if cdc_id >= 0:
-            # SMP frames are marked, so log text from the logger on the same port is skipped
-            zephyr_claim_cdc_acm(cdc_id, "zephyr_mcumgr", allow_write_only=True)
+    uart = config[CONF_TRANSPORT].get(CONF_HARDWARE_UART)
+    if (cdc_id := CDC_IDS.get(uart)) is not None:
+        # SMP frames are marked, so log text from the logger on the same port is skipped
+        zephyr_claim_cdc_acm(cdc_id, "zephyr_mcumgr", allow_write_only=True)
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
+
+
+def zephyr_ota_uart_label() -> str | None:
+    """The devicetree label of the UART that takes OTA updates on Zephyr RTOS, for code
+    generation. None without one."""
+    from esphome.components.logger import zephyr_port_label
+
+    for conf in CORE.config.get(CONF_OTA, []):
+        if (
+            conf[CONF_PLATFORM] == "zephyr_mcumgr"
+            and (port := conf[CONF_TRANSPORT].get(CONF_HARDWARE_UART)) is not None
+        ):
+            if (cdc_id := CDC_IDS.get(port)) is not None:
+                return zephyr_cdc_acm_label(cdc_id)
+            return zephyr_port_label(port)
+    return None
+
+
+def _zephyr_uart_to_code() -> str:
+    """Enable the OTA UART and return its devicetree label."""
+    label = zephyr_ota_uart_label()
+    if label == zephyr_cdc_acm_label(0):
+        try:
+            # Validation can't tell that a devicetree name is the USB port
+            zephyr_claim_cdc_acm(0, "zephyr_mcumgr", allow_write_only=True)
+        except cv.Invalid as err:
+            raise EsphomeError(str(err)) from err
+    elif label != zephyr_cdc_acm_label(1):
+        zephyr_setup_uart_pinctrl(zephyr_data()[KEY_BOARD], label, None, None, 0)
+    return label
 
 
 @coroutine_with_priority(CoroPriority.OTA_UPDATES)
@@ -279,18 +330,11 @@ async def to_code(config: ConfigType) -> None:
             zephyr_add_prj_conf("MCUMGR_TRANSPORT_NETBUF_SIZE", udp_mtu)
     if CONF_HARDWARE_UART in transport:
         zephyr_add_prj_conf("SERIAL", True)
-        hw_uart = transport[CONF_HARDWARE_UART]
-        if CORE.is_nrf52:
-            uart_name = UARTS[transport[CONF_HARDWARE_UART]][0]
-        elif hw_uart in CDC_IDS:
-            # Port 0 may be a board-provided cdc-acm-uart node (e.g. Nordic's common
-            # cdc_acm_serial.dtsi, which xiao_ble includes), so a hardcoded
-            # cdc_acm_uart{id} name could leave the devicetree reference dangling.
-            uart_name = zephyr_cdc_acm_label(CDC_IDS[hw_uart])
-        else:
-            from esphome.components.zephyr import resolve_uart_node_label
-
-            uart_name = resolve_uart_node_label(zephyr_data()[KEY_BOARD], hw_uart)
+        uart_name = (
+            _zephyr_uart_to_code()
+            if CORE.using_toolchain_zephyr
+            else UARTS[transport[CONF_HARDWARE_UART]][0]
+        )
         zephyr_add_prj_conf("MCUMGR_TRANSPORT_UART", True)
         # The mcumgr serial driver; MCUMGR_TRANSPORT_UART depends on it and is dropped without it
         zephyr_add_prj_conf("UART_MCUMGR", True)

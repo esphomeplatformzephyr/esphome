@@ -5,4 +5,4 @@ ota:
   - platform: zephyr_mcumgr
     transport:
       ble: true
-      hardware_uart: UART0
+      hardware_uart: USART0
