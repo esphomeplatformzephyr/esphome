@@ -60,6 +60,9 @@ class ZephyrVariant:
     alt_manifests: tuple[ZephyrManifest, ...] = ()
     # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"
     toolchain: str
+    # Zephyr's SoC series, from its soc.yml, e.g. "stm32c5x"; the board file
+    # generator finds the variant's boards by it. None = not found by series
+    soc_series: str | None = None
     # Compatibles of the chip's main watchdog; the watchdog0 alias and the fallback
     # only pick these. () = no watchdog
     compatible_watchdogs: tuple[str, ...] = ()
