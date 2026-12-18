@@ -78,7 +78,9 @@ def test_to_code_uses_the_trng_when_the_soc_has_one() -> None:
     mock_conf, mock_overlay, _, _ = _run_to_code(rng_label="trng")
     mock_conf.assert_any_call("ENTROPY_GENERATOR", True)
     assert "TEST_RANDOM_GENERATOR" not in _conf_names(mock_conf)
-    mock_overlay.assert_called_once_with('&trng { status = "okay"; };')
+    mock_overlay.assert_called_once_with(
+        '&trng { status = "okay"; };\n/ { chosen { zephyr,entropy = &trng; }; };'
+    )
 
 
 def test_to_code_falls_back_to_the_test_rng_without_a_trng() -> None:

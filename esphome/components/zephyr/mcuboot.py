@@ -150,7 +150,7 @@ def _read_slot_layout(mcuboot_dir: Path) -> dict[str, int] | None:
     """Slot, scratch, sector and write sizes from MCUboot's own devicetree."""
     import pickle
 
-    from .dts_lookup import _DtsReadError, _load_edtlib
+    from .dts_lookup import DtsReadError, _load_edtlib
 
     cache = mcuboot_dir / "CMakeCache.txt"
     edt_pickle = mcuboot_dir / "zephyr" / "edt.pickle"
@@ -177,7 +177,7 @@ def _read_slot_layout(mcuboot_dir: Path) -> dict[str, int] | None:
     # edt.pickle holds edtlib objects, so the build's own edtlib must be importable
     try:
         _load_edtlib(zephyr_base)
-    except _DtsReadError as err:
+    except DtsReadError as err:
         _LOGGER.warning("Skipping the MCUboot slot size check: %s", err)
         return None
     try:

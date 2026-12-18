@@ -1,7 +1,9 @@
 """Tests for the STM32 Zephyr variants."""
 
 from collections.abc import Callable
+import json
 import logging
+import zipfile
 
 import pytest
 
@@ -10,8 +12,10 @@ from esphome.components.stm32.zephyr_variants import (
     VARIANT_MODULES,
     stm32_family,
     stm32c5,
+    zephyr_boards,
 )
 from esphome.components.zephyr import (
+    dts_lookup,
     zephyr_additional_framework_projects,
     zephyr_data,
     zephyr_framework_type,
@@ -20,6 +24,7 @@ from esphome.components.zephyr import (
     zephyr_variant_name,
 )
 from esphome.components.zephyr.const import KEY_BOOTLOADER, KEY_OVERLAY, KEY_PRJ_CONF
+from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
 import esphome.config_validation as cv
 from esphome.const import CONF_BOARD, CONF_FRAMEWORK, KEY_CORE, KEY_FRAMEWORK_VERSION
 from esphome.core import CORE
@@ -46,7 +51,7 @@ def test_config_schema_defaults_to_the_largest_nucleo() -> None:
     assert zephyr_variant_name() == "STM32C5"
     assert zephyr_variant_family_name() == "stm32"
     assert zephyr_framework_type() == "zephyr"
-    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
+    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 1)
 
 
 def test_stm32c5_builds_with_the_stm32_hal_and_arm_toolchain() -> None:
@@ -102,7 +107,12 @@ _NO_RNG_WARNING = (
 @pytest.mark.parametrize(
     ("label", "prj_conf", "overlay", "warnings"),
     [
-        ("rng", "ENTROPY_GENERATOR", '&rng { status = "okay"; };', []),
+        (
+            "rng",
+            "ENTROPY_GENERATOR",
+            '&rng { status = "okay"; };\n/ { chosen { zephyr,entropy = &rng; }; };',
+            [],
+        ),
         (
             None,
             "TEST_RANDOM_GENERATOR",
@@ -150,3 +160,36 @@ def test_every_family_names_its_vendor_hals() -> None:
         hals = module.VARIANT.family_module.ADDITIONAL_FRAMEWORK_PROJECTS
         assert hals
         assert all(h.startswith("hal_") for h in hals)
+
+
+def test_stored_devicetrees_are_for_the_default_version() -> None:
+    """A new default version needs a new zip: without it every build reads the
+    devicetree from Zephyr, and nothing says so."""
+    version = ZEPHYR_MAINLINE.default_version
+    with zipfile.ZipFile(
+        dts_lookup.devicetree_zip("stm32", "zephyr", version)
+    ) as stored:
+        index = json.loads(stored.read(dts_lookup.STORED_INDEX))
+        names = stored.namelist()
+    assert (index["version"], index["format"]) == (version, dts_lookup.STORED_FORMAT)
+    assert sorted(names) == sorted(
+        [dts_lookup.STORED_INDEX]
+        + [f"{b}/{name}" for b in index["boards"] for name in dts_lookup.STORED_FILES]
+    )
+    for module in VARIANT_MODULES.values():
+        board = module.config_schema({CONF_FRAMEWORK: {}})[CONF_BOARD]
+        assert board in index["boards"]
+
+
+def test_board_list_matches_the_stored_devicetrees() -> None:
+    assert ZEPHYR_MAINLINE.default_version == zephyr_boards.VERSION
+    path = dts_lookup.devicetree_zip("stm32", "zephyr", zephyr_boards.VERSION)
+    with zipfile.ZipFile(path) as stored:
+        index = json.loads(stored.read(dts_lookup.STORED_INDEX))
+    assert index["boards"] == list(zephyr_boards.BOARDS)
+
+
+def test_every_default_board_is_in_the_board_files() -> None:
+    for name, module in VARIANT_MODULES.items():
+        board = module.config_schema({CONF_FRAMEWORK: {}})[CONF_BOARD]
+        assert zephyr_boards.BOARDS[board]["variant"] == name

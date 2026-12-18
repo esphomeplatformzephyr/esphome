@@ -1,6 +1,6 @@
 """Read a board's devicetree with Zephyr's own devicetree step."""
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable, Sequence
 import contextlib
 import hashlib
 import importlib
@@ -12,11 +12,14 @@ import re
 import subprocess
 import sys
 from types import ModuleType
-from typing import TYPE_CHECKING, Any
+from typing import Any
+import zipfile
+import zlib
 
 import yaml
 
 import esphome.config_validation as cv
+from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
 from esphome.helpers import write_file, write_file_if_changed
 
@@ -29,7 +32,6 @@ from .const import (
     KEY_SHIELDS,
     KEY_SNIPPETS,
     KEY_ZEPHYR,
-    SEGGER_RTT_UART,
 )
 from .framework import (
     build_workspace,
@@ -37,9 +39,6 @@ from .framework import (
     get_build_paths,
     install_toolchain,
 )
-
-if TYPE_CHECKING:
-    from .variants import ZephyrVariant
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,7 +57,9 @@ _BINDINGS_USED = "dts_bindings_used.txt"
 _MAKE_ESCAPE = re.compile(r"\\([ #])|\$\$")
 # Zephyr's record of the run, with the board's folders: their board.yml and the
 # revision.cmake pick the revision, and so the board's overlay files
-_BUILD_INFO = "build_info.yml"
+# TODO: the Silicon Labs SDK (2026.6.0) doesn't write it in this step, so the board's
+# folder is unknown there, or an earlier run's
+BUILD_INFO = "build_info.yml"
 # CMake files of the board's main folder that Zephyr includes before its dts module
 _BOARD_CMAKE = ("revision.cmake", "pre_dt_board.cmake")
 # Writes edt.pickle; Zephyr's build reruns the step when it changes too
@@ -68,20 +69,34 @@ _GEN_EDT = Path("scripts") / "dts" / "gen_edt.py"
 _RUN_ARGS = "esphome_dts_args.json"
 # Its list of the run's input files
 _INPUTS = "inputs"
+# The same file for an edt.pickle made from a stored devicetree
+_STORED_ARGS = "esphome_stored_dts_args.json"
 # framework: overlays: app:, written for the step
 _USER_OVERLAY = "user_app.overlay"
+# Where the step writes, in its build folder: the preprocessed devicetree
+DTS_PRE = Path("zephyr") / "zephyr.dts.pre"
+
+# The stored devicetrees, made by script/generate-zephyr-boards.py: the list of boards,
+# and for each board a folder with what Zephyr's gen_edt.py read and the board's folders
+STORED_FORMAT = 1
+STORED_INDEX = "index.json"
+STORED_DTS = "zephyr.dts.pre"
+STORED_ARGS = "gen_edt.json"
+STORED_FILES = (STORED_DTS, STORED_ARGS, BUILD_INFO)
+# Stands for the workspace's folder in them
+STORED_WORKSPACE = "@WORKSPACE@"
 
 
-class _DtsReadError(Exception):
+class DtsReadError(Exception):
     """Why a board's devicetree couldn't be read."""
 
 
 def _load_edtlib(zephyr_base: Path) -> ModuleType:
     """Import the workspace's own edtlib, which edt.pickle's classes come from.
-    Raises _DtsReadError."""
+    Raises DtsReadError."""
     bundled = (zephyr_base / "scripts" / "dts" / "python-devicetree" / "src").resolve()
     if not bundled.is_dir():
-        raise _DtsReadError(f"the workspace has no devicetree library in {bundled}")
+        raise DtsReadError(f"the workspace has no devicetree library in {bundled}")
     # Another workspace's copy may be loaded already
     for key in [
         k for k in sys.modules if k == "devicetree" or k.startswith("devicetree.")
@@ -92,17 +107,180 @@ def _load_edtlib(zephyr_base: Path) -> ModuleType:
     try:
         return importlib.import_module("devicetree.edtlib")
     except ImportError as exc:
-        raise _DtsReadError(f"can't load edtlib from {bundled}: {exc}") from exc
+        raise DtsReadError(f"can't load edtlib from {bundled}: {exc}") from exc
     finally:
         # Only needed for the import; the modules stay loaded
         with contextlib.suppress(ValueError):
             sys.path.remove(str(bundled))
 
 
-def _reuse_or_build_edt(board: str) -> Any:
+def devicetree_zip(platform: str, framework_type: str, version: str) -> Path:
+    """The file with the stored devicetrees of `platform`'s boards."""
+    return (
+        Path(__file__).parent.parent
+        / platform
+        / "zephyr_variants"
+        / f"{framework_type}_{version}_devicetree.zip"
+    )
+
+
+def _stock_zip() -> Path | None:
+    """The stored devicetrees for this build's Zephyr version, or None. They hold
+    for an unchanged board and Zephyr only, so not with board_source:, shields:,
+    snippets:, an app overlay, framework: source: or framework: modules:; Zephyr also
+    reads many settings from the environment."""
+    # deferred: zephyr's __init__ imports this module
+    from . import zephyr_data
+
+    data = zephyr_data()
+    if (
+        CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
+        or any(
+            data[key] is not None
+            for key in (KEY_BOARD_ROOT, KEY_APP_OVERLAY, "sdk_source")
+        )
+        or data[KEY_SHIELDS]
+        or data[KEY_SNIPPETS]
+        or data[KEY_MODULE_OVERRIDES]
+    ):
+        return None
+    manifest, _ = build_workspace()
+    path = devicetree_zip(
+        CORE.target_platform, manifest.framework_type, str(CORE.framework_version)
+    )
+    return path if path.is_file() else None
+
+
+def _read_stored(zip_path: Path, board: str, workspace: str) -> dict[str, str] | None:
+    """`board`'s stored files for a Zephyr installed in `workspace`, None when the
+    board isn't stored. Raises DtsReadError."""
+    # Escaped the same way in JSON and in the devicetree's line markers
+    workspace = json.dumps(workspace, ensure_ascii=False)[1:-1]
+    try:
+        with zipfile.ZipFile(zip_path) as stored:
+            index = json.loads(stored.read(STORED_INDEX))
+            wanted = (STORED_FORMAT, str(CORE.framework_version))
+            if (found := (index["format"], index["version"])) != wanted:
+                raise ValueError(f"format and version {found}, not {wanted}")
+            if board not in index["boards"]:
+                return None
+            return {
+                name: stored.read(f"{board}/{name}")
+                .decode()
+                .replace(STORED_WORKSPACE, workspace)
+                for name in STORED_FILES
+            }
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as err:
+        raise DtsReadError(f"can't read {zip_path}: {err!r}") from err
+
+
+def stored_edt(zip_path: Path, board: str) -> Any | None:
+    """Run Zephyr's gen_edt.py on `board`'s stored devicetree and load the edt.pickle
+    it writes, or the last run's when it read the same; None when the board isn't
+    stored. Raises DtsReadError."""
+    # deferred: zephyr's __init__ imports this module
+    from . import zephyr_variant
+
+    python, framework_path = get_build_paths(*build_workspace())
+    files = _read_stored(zip_path, board, framework_path.as_posix())
+    if files is None:
+        return None
+    try:
+        gen_edt_args = json.loads(files[STORED_ARGS])
+    except ValueError as err:
+        raise DtsReadError(f"can't read {STORED_ARGS} in {zip_path}: {err}") from err
+    build_dir = CORE.relative_build_path(".zephyr_dts").absolute()
+    edt_pickle = build_dir / "zephyr" / "edt.pickle"
+    args_file = build_dir / _STORED_ARGS
+    digest = hashlib.sha256(json.dumps(files).encode()).hexdigest()
+    run_args = json.dumps({"python": str(python), "stored": digest})
+    # Before unpickling: edt.pickle's classes come from the workspace's edtlib
+    _load_edtlib(framework_path / "zephyr")
+    with contextlib.suppress(OSError, ValueError, DtsReadError):
+        if args_file.read_text(encoding="utf-8") == run_args:
+            return _read_edt(edt_pickle)
+
+    _LOGGER.debug("Using the stored devicetree of board %s", board)
+    try:
+        _forget_last_run(build_dir)
+        dts = build_dir / DTS_PRE
+        dts.parent.mkdir(parents=True, exist_ok=True)
+        dts.write_text(files[STORED_DTS], encoding="utf-8")
+        # Where the live step leaves it, for what reads the board's folders
+        (build_dir / BUILD_INFO).write_text(files[BUILD_INFO], encoding="utf-8")
+    except OSError as exc:
+        raise DtsReadError(f"can't prepare the run: {exc}") from exc
+    cmd = [
+        str(python),
+        str(framework_path / "zephyr" / _GEN_EDT),
+        "--dts",
+        str(dts),
+        "--dts-out",
+        str(dts.with_name("zephyr.dts")),
+        "--edt-pickle-out",
+        str(edt_pickle),
+        *gen_edt_args,
+    ]
+    sdk_path = install_toolchain(framework_path, zephyr_variant().toolchain)
+    _run_dts_step(
+        cmd, get_build_env(python, framework_path, sdk_path, None), framework_path
+    )
+    edt = _read_edt(edt_pickle)
+    _save_run(args_file, run_args)
+    return edt
+
+
+def _save_run(args_file: Path, run_args: str) -> None:
+    """Let the next build reuse this run's edt.pickle."""
+    try:
+        write_file(args_file, run_args)
+    except EsphomeError as err:
+        # Only costs the next build a rerun
+        _LOGGER.warning(
+            "%s (%s); the next build reads the devicetree again", err, err.__cause__
+        )
+
+
+def _forget_last_run(build_dir: Path) -> None:
+    """A run that doesn't finish must leave nothing to reuse or read. Raises OSError."""
+    for path in (
+        _RUN_ARGS,
+        _STORED_ARGS,
+        Path("zephyr") / "edt.pickle",
+        # Zephyr before 4.5 doesn't write it, so a list from another SDK's run would stay
+        Path("zephyr") / _BINDINGS_USED,
+    ):
+        (build_dir / path).unlink(missing_ok=True)
+
+
+def _stored_or_live_edt(board: str) -> Any:
+    """`board`'s devicetree, from the stored ones when the build uses the board and
+    Zephyr unchanged, else from Zephyr's dts step. Raises DtsReadError."""
+    if (zip_path := _stock_zip()) is not None:
+        try:
+            if (edt := stored_edt(zip_path, board)) is not None:
+                return edt
+        except DtsReadError as err:
+            _LOGGER.warning(
+                "Can't use the stored devicetree of board %s, so ESPHome reads it "
+                "from Zephyr: %s",
+                board,
+                err,
+            )
+    return reuse_or_build_edt(board)
+
+
+def reuse_or_build_edt(board: str, cmake_args: Sequence[str] = ()) -> Any:
     """Run Zephyr's dts CMake module for `board` as its build does, with the SDK's
     compiler, and load the edt.pickle it writes; the last run's when none of its
-    inputs changed. Raises _DtsReadError."""
+    inputs changed. `cmake_args` are extra ones. Raises DtsReadError."""
     # deferred: zephyr's __init__ imports this module
     from . import zephyr_board_cmake_args, zephyr_data, zephyr_variant
 
@@ -122,6 +300,7 @@ def _reuse_or_build_edt(board: str) -> Any:
         str(python.with_name(f"cmake{python.suffix}")),
         f"-DBOARD={board}",
         f"-DWEST_PYTHON={python}",
+        *cmake_args,
         "-S",
         str(app_dir),
         "-B",
@@ -163,21 +342,17 @@ def _reuse_or_build_edt(board: str) -> Any:
     ) is None:
         try:
             return _read_edt(edt_pickle)
-        except _DtsReadError as err:
+        except DtsReadError as err:
             reason = str(err)
     # Seconds on a slow machine, so the user sees why
     _LOGGER.info("Reading the devicetree of board %s: %s", board, reason)
     try:
-        # A run that doesn't finish must leave nothing to reuse or read
-        args_file.unlink(missing_ok=True)
-        edt_pickle.unlink(missing_ok=True)
-        # Zephyr before 4.5 doesn't write it, so a list from another SDK's run would stay
-        (out_dir / _BINDINGS_USED).unlink(missing_ok=True)
+        _forget_last_run(build_dir)
         app_dir.mkdir(parents=True, exist_ok=True)
         # Zephyr's configuration_files.cmake stops without one
         (app_dir / "prj.conf").touch()
     except OSError as exc:
-        raise _DtsReadError(f"can't prepare the run: {exc}") from exc
+        raise DtsReadError(f"can't prepare the run: {exc}") from exc
     _run_dts_step(cmd, env, framework_path)
     edt = _read_edt(edt_pickle)
     try:
@@ -190,19 +365,13 @@ def _reuse_or_build_edt(board: str) -> Any:
             err,
         )
         return edt
-    try:
-        # The input list too: a file that is gone has no time to compare
-        write_file(args_file, json.dumps({**run_args, _INPUTS: inputs}))
-    except EsphomeError as err:
-        # Only costs the next build a rerun
-        _LOGGER.warning(
-            "%s (%s); the next build reads the devicetree again", err, err.__cause__
-        )
+    # The input list too: a file that is gone has no time to compare
+    _save_run(args_file, json.dumps({**run_args, _INPUTS: inputs}))
     return edt
 
 
 def _run_dts_step(cmd: list[str], env: dict[str, str], cwd: Path) -> None:
-    """Run Zephyr's dts CMake module. Raises _DtsReadError."""
+    """Run Zephyr's dts CMake module or its gen_edt.py. Raises DtsReadError."""
     try:
         result = subprocess.run(  # noqa: S603
             cmd,
@@ -215,9 +384,9 @@ def _run_dts_step(cmd: list[str], env: dict[str, str], cwd: Path) -> None:
             timeout=_DTS_STEP_TIMEOUT,
         )
     except subprocess.TimeoutExpired as exc:
-        raise _DtsReadError("Zephyr's devicetree step timed out") from exc
+        raise DtsReadError("Zephyr's devicetree step timed out") from exc
     except OSError as exc:
-        raise _DtsReadError(f"can't run CMake: {exc}") from exc
+        raise DtsReadError(f"can't run {cmd[0]}: {exc}") from exc
     stderr = "\n".join(
         line
         for line in result.stderr.splitlines()
@@ -228,21 +397,21 @@ def _run_dts_step(cmd: list[str], env: dict[str, str], cwd: Path) -> None:
         detail = stderr or "\n".join(
             result.stdout.strip().splitlines()[-_STDOUT_TAIL_LINES:]
         )
-        raise _DtsReadError(detail or f"CMake exit code {result.returncode}")
+        raise DtsReadError(detail or f"exit code {result.returncode}")
     if stderr:
         # The devicetree's warnings; the firmware build prints them again
         _LOGGER.debug("Zephyr's devicetree step: %s", stderr)
 
 
 def _read_edt(edt_pickle: Path) -> Any:
-    """Unpickle the EDT that Zephyr's gen_edt.py wrote. Raises _DtsReadError."""
+    """Unpickle the EDT that Zephyr's gen_edt.py wrote. Raises DtsReadError."""
     try:
         with edt_pickle.open("rb") as f:
             # Written by Zephyr's own gen_edt.py
             return pickle.load(f)  # noqa: S301
     except Exception as exc:  # noqa: BLE001
         # Any failure means the file can't be used; pickle raises many types
-        raise _DtsReadError(f"can't read {edt_pickle}: {exc}") from exc
+        raise DtsReadError(f"can't read {edt_pickle}: {exc}") from exc
 
 
 def _input_files(out_dir: Path, app_dir: Path) -> list[Path]:
@@ -261,7 +430,7 @@ def _input_files(out_dir: Path, app_dir: Path) -> list[Path]:
         # Zephyr before 4.5 (NCS 3.4, silabs) doesn't list them; they change only
         # with the SDK, which is part of the run's arguments
         bindings = []
-    board_dirs = _board_dirs(out_dir.parent / _BUILD_INFO)
+    board_dirs = read_board_dirs(out_dir.parent / BUILD_INFO)
     # Zephyr only reads the main folder's, and only when they exist
     board_cmake = [
         path for name in _BOARD_CMAKE if (path := board_dirs[0] / name).is_file()
@@ -274,7 +443,7 @@ def _input_files(out_dir: Path, app_dir: Path) -> list[Path]:
     ]
 
 
-def _board_dirs(build_info: Path) -> list[Path]:
+def read_board_dirs(build_info: Path) -> list[Path]:
     """The board's folders, main one first, from Zephyr's build_info.yml. Raises
     OSError or ValueError."""
     try:
@@ -282,13 +451,13 @@ def _board_dirs(build_info: Path) -> list[Path]:
             "path"
         ]
     except (yaml.YAMLError, TypeError, KeyError) as err:
-        raise ValueError(f"{_BUILD_INFO} lists no board folder: {err!r}") from err
+        raise ValueError(f"{BUILD_INFO} lists no board folder: {err!r}") from err
     if (
         not isinstance(dirs, list)
         or not dirs
         or not all(isinstance(d, str) for d in dirs)
     ):
-        raise ValueError(f"{_BUILD_INFO} lists no board folder")
+        raise ValueError(f"{BUILD_INFO} lists no board folder")
     return [Path(d) for d in dirs]
 
 
@@ -337,7 +506,7 @@ def _rerun_reason(
     return None
 
 
-def get_edt(board: str) -> Any:
+def _get_edt(board: str) -> Any:
     """The parsed devicetree of `board`, read once per board and build. Raises
     EsphomeError when it can't be read."""
     # Set with the variant; nrf52 has none
@@ -345,70 +514,21 @@ def get_edt(board: str) -> Any:
         raise EsphomeError("This build has no Zephyr variant, so no devicetree to read")
     if board not in cache:
         try:
-            cache[board] = _reuse_or_build_edt(board)
-        except _DtsReadError as err:
+            cache[board] = _stored_or_live_edt(board)
+        except DtsReadError as err:
             raise EsphomeError(
                 f"Can't read the devicetree of board {board!r}: {err}"
             ) from err
     return cache[board]
 
 
-def _cached_for_board[T](
-    board: str,
-    name: Hashable,
-    build: Callable[[], T],
-    from_row: Callable[[Mapping[str, Any]], T] | None,
-) -> T:
-    """A lookup's answer for `board`, worked out once per board and build; nothing
-    is kept when it raises. `name` tells the lookups apart, with their arguments.
-    `from_row` works it out from the board table's row when the build can use one,
-    else `build()` from the devicetree; None when the table can't answer it."""
+def _cached_for_board[T](board: str, name: Hashable, build: Callable[[], T]) -> T:
+    """`build()`'s result for `board`, worked out once per board and build; nothing
+    is kept when it raises. `name` tells the lookups apart, with their arguments."""
     cache = CORE.data[KEY_ZEPHYR].setdefault(KEY_BOARD_LOOKUP_CACHE, {})
     if (key := (board, name)) not in cache:
-        if from_row is not None and (row := _board_table_row(board)) is not None:
-            cache[key] = from_row(row)
-        else:
-            cache[key] = build()
+        cache[key] = build()
     return cache[key]
-
-
-def _board_table_row(board: str) -> Mapping[str, Any] | None:
-    """The row of `board` in the platform's generated table for this build's
-    framework type, <framework_type>_boards.py, made from its devicetree at the
-    table's VERSION; None when the table has no row for the board and variant, or
-    this build uses another version, has no table, or may change the board with
-    board_source:, shields:, snippets:, an app overlay, framework: source: or
-    framework: modules:."""
-    from . import zephyr_data, zephyr_manifest, zephyr_variant
-
-    if (variant := zephyr_variant()) is None:
-        return None
-    data = zephyr_data()
-    if (
-        any(
-            data[key] is not None
-            for key in (KEY_BOARD_ROOT, KEY_APP_OVERLAY, "sdk_source")
-        )
-        or data[KEY_SHIELDS]
-        or data[KEY_SNIPPETS]
-        or data[KEY_MODULE_OVERRIDES]
-    ):
-        return None
-    name = (
-        f"esphome.components.{CORE.target_platform}."
-        f"{zephyr_manifest().framework_type}_boards"
-    )
-    try:
-        table = importlib.import_module(name)
-    except ModuleNotFoundError as err:
-        if err.name != name:
-            raise
-        return None
-    if (row := table.BOARDS.get(board)) is None or row["variant"] != variant.name:
-        return None
-    if CORE.framework_version != cv.Version.parse(table.VERSION):
-        return None
-    return row
 
 
 def _natural_key(label: str) -> tuple[list[str | int], str]:
@@ -426,12 +546,11 @@ def _bus_node_labels(board: str, bus: str, *, by_class: bool = False) -> list[st
         board,
         ("class" if by_class else "bus", bus),
         lambda: _scan_bus_node_labels(board, bus, by_class),
-        lambda row: [node["name"] for node in row.get(bus, [])],
     )
 
 
 def _scan_bus_node_labels(board: str, bus: str, by_class: bool) -> list[str]:
-    edt = get_edt(board)
+    edt = _get_edt(board)
     enabled: list[str] = []
     disabled: list[str] = []
     unlabeled: list[str] = []
@@ -473,7 +592,7 @@ def _find_node_label_by_compat(
     labelled one. Read once per board."""
 
     def build() -> str | None:
-        for node in get_edt(board).nodes:
+        for node in _get_edt(board).nodes:
             if (
                 compat in node.compats
                 and node.labels
@@ -482,121 +601,83 @@ def _find_node_label_by_compat(
                 return node.labels[0]
         return None
 
-    def from_row(row: Mapping[str, Any]) -> str | None:
-        for node in row.get(_COMPAT_KEYS[compat], []):
-            if node.get("compat", compat) == compat and (
-                node["enabled"] or not enabled_only
-            ):
-                return node["name"]
-        return None
-
     name = ("compat", compat, "okay") if enabled_only else ("compat", compat)
-    return _cached_for_board(
-        board, name, build, from_row if compat in _COMPAT_KEYS else None
-    )
-
-
-# The board table's key for the nodes of each compatible it lists
-_COMPAT_KEYS = {
-    "zephyr,cdc-acm-uart": "cdc_acm",
-    "nordic,nrf-nfct": "nfct",
-    "nordic,nrf-nfct-v2": "nfct",
-    "nordic,nrf-uicr": "uicr",
-}
+    return _cached_for_board(board, name, build)
 
 
 def get_rng_node_label(board: str, compat: str) -> str | None:
-    """The label of the board's RNG: the node its ``zephyr,entropy`` chosen names,
-    else the first ``compat`` node; SoC files may ship it disabled. None when neither
-    has a label. Read once per board and ``compat``."""
-    from . import zephyr_variant
+    """The board's RNG as ``&`` takes it: the ``zephyr,entropy`` node, else the first
+    labelled ``compat`` node, which SoC files may ship disabled. An unlabelled chosen
+    node comes as ``{path}``."""
 
     def build() -> str | None:
-        if (label := _chosen_label(board, "zephyr,entropy")) is not None:
-            return label
+        node = _get_edt(board).chosen_node("zephyr,entropy")
+        if node is not None:
+            return node.labels[0] if node.labels else f"{{{node.path}}}"
         return _find_node_label_by_compat(board, compat)
 
-    def from_row(row: Mapping[str, Any]) -> str | None:
-        if (entropy := row.get("entropy")) is not None:
-            return entropy
-        # The table lists the nodes of the variant's own compatible only
-        if compat != zephyr_variant().rng_compat:
-            return build()
-        return next((node["name"] for node in row.get("rng", [])), None)
-
-    return _cached_for_board(board, ("rng", compat), build, from_row)
+    return _cached_for_board(board, ("rng", compat), build)
 
 
 def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
-    """``(label, already_working)`` for the board's watchdog: the node its watchdog0
-    alias names, even if disabled, or else a node whose binding is in Zephyr's
-    bindings/watchdog/ folder, enabled ones first. already_working is True when the
-    aliased node is enabled. A disabled aliased node without a label can't be
-    enabled, so the guess replaces it with a warning. The label is None when the
-    board has no watchdog node to use, which a caller that turns the watchdog on
-    must report. Read once per board."""
-    return _cached_for_board(
-        board, "watchdog", lambda: _find_watchdog(board), _watchdog_from_row
-    )
+    """``(label, already_working)`` for the board's watchdog, read once per board.
 
-
-def _watchdog_from_row(row: Mapping[str, Any]) -> tuple[str | None, bool]:
-    nodes = row.get("watchdog", [])
-    for node in nodes:
-        if node.get("watchdog0"):
-            return node["name"], node["enabled"]
-    candidates = [node for node in nodes if node["enabled"]] or nodes
-    return (candidates[0]["name"] if candidates else None), False
-
-
-def _binding_folder(node: Any) -> str | None:
-    """The name of the folder of the node's binding, such as "watchdog"."""
-    return Path(node.binding_path).parent.name if node.binding_path else None
+    The watchdog0 alias wins, even disabled, unless the variant's compatible_watchdogs
+    leaves it out: some boards alias a window watchdog too short for hal.cpp. Otherwise
+    the first listed one, enabled first. With already_working True the label may be
+    None, as nothing needs it; with it False, None means no usable watchdog, which a
+    caller enabling one must report."""
+    return _cached_for_board(board, "watchdog", lambda: _find_watchdog(board))
 
 
 def _find_watchdog(board: str) -> tuple[str | None, bool]:
-    edt = get_edt(board)
+    # deferred: zephyr's __init__ imports this module
+    from . import zephyr_variant
+
+    edt = _get_edt(board)
+    compatible = zephyr_variant().compatible_watchdogs
     aliased = None
+    unlisted = None
     for node in edt.nodes:
-        if "watchdog0" in node.aliases:
-            if node.status == "okay":
-                return (node.labels[0] if node.labels else None), True
+        if "watchdog0" not in node.aliases:
+            continue
+        # An alias to a watchdog the variant doesn't list counts as no alias
+        if node.matching_compat not in compatible:
+            unlisted = node
+        elif node.status == "okay":
+            return (node.labels[0] if node.labels else None), True
+        else:
             aliased = node
     # The board's own choice, though disabled, before any guess
     if aliased is not None and aliased.labels:
         return aliased.labels[0], False
     watchdogs = [
-        node
-        for node in edt.nodes
-        if _binding_folder(node) == "watchdog" and node.labels
+        node for node in edt.nodes if node.labels and node.matching_compat in compatible
     ]
     # Enabled ones first; sort() keeps devicetree order otherwise
     watchdogs.sort(key=lambda node: node.status != "okay")
     label = watchdogs[0].labels[0] if watchdogs else None
-    if aliased is not None:
+    replaced = aliased if aliased is not None else unlisted
+    if replaced is not None:
         _LOGGER.warning(
-            "Board '%s': its watchdog0 alias names %s, which is disabled and has no "
-            "label to enable it by; using %s instead",
+            "Board '%s': its watchdog0 alias names %s, which %s; using %s instead",
             board,
-            aliased.path,
+            replaced.path,
+            "is disabled and has no label to enable it by"
+            if aliased is not None
+            else f"is {replaced.matching_compat}, not in the variant's "
+            "compatible_watchdogs",
             label or "no watchdog",
         )
     return label, False
 
 
 def get_console_uart_label(board: str) -> str | None:
-    """The label of the board's ``zephyr,console`` UART, which is UART0, or None."""
-    return _cached_for_board(
-        board,
-        ("chosen", "console"),
-        lambda: _chosen_label(board, "zephyr,console"),
-        lambda row: row.get("console"),
-    )
-
-
-def _chosen_label(board: str, chosen: str) -> str | None:
-    node = get_edt(board).chosen_node(chosen)
-    return node.labels[0] if node is not None and node.labels else None
+    """The label of the board's ``zephyr,console`` UART, or None."""
+    node = _get_edt(board).chosen_node("zephyr,console")
+    if node is None or not node.labels:
+        return None
+    return node.labels[0]
 
 
 def get_uart_controller_labels(board: str) -> list[str]:
@@ -604,27 +685,35 @@ def get_uart_controller_labels(board: str) -> list[str]:
     return _bus_node_labels(board, "uart")
 
 
-def uart_node_label_map(board: str) -> dict[str, str]:
-    """UART0, UART1, ... mapped to the board's labels: the console first, if it has
-    one, then the others by label, enabled ones first. These are not the hardware
-    numbers and can shift when a board file enables another UART."""
-    labels = get_uart_controller_labels(board)
-    if (console := get_console_uart_label(board)) is not None:
-        labels = [console] + [label for label in labels if label != console]
-    return {f"UART{i}": label for i, label in enumerate(labels)}
+def _discover_uart_node_labels(board: str) -> dict[str, str]:
+    """The board's UART labels by ESPHome name, the label in upper case. USB_CDC is
+    also the first CDC ACM UART, enabled ones first."""
+
+    def build() -> dict[str, str]:
+        labels = get_uart_controller_labels(board)
+        cdc_acm = {
+            node.labels[0]
+            for node in _get_edt(board).compat2nodes.get("zephyr,cdc-acm-uart", [])
+            if node.labels
+        }
+        mapping = {label.upper(): label for label in labels}
+        if (usb_cdc := next((x for x in labels if x in cdc_acm), None)) is not None:
+            mapping = {"USB_CDC": usb_cdc, **mapping}
+        return mapping
+
+    return _cached_for_board(board, "uart_map", build)
 
 
 def resolve_uart_node_label(board: str, hw_uart: str) -> str:
-    """The devicetree label of ``hw_uart`` ("UART0", "UART1", ...) on ``board``.
+    """The devicetree label of ``hw_uart`` ("USART2", "LPUART1", ...) on ``board``.
     Runs during code generation, so it raises EsphomeError."""
-    mapping = uart_node_label_map(board)
-    if (label := mapping.get(hw_uart)) is None:
+    mapping = _discover_uart_node_labels(board)
+    if (label := mapping.get(hw_uart.upper())) is None:
         raise EsphomeError(
             f"Board '{board}' has no '{hw_uart}': its devicetree has "
-            f"{len(mapping)} UART(s): "
-            f"{', '.join(f'{k}={v}' for k, v in mapping.items()) or 'none'}"
+            f"{len(set(mapping.values()))} UART(s): {', '.join(mapping) or 'none'}"
         )
-    _LOGGER.info("%s on board '%s' is %s", hw_uart, board, label)
+    _LOGGER.debug("%s on board '%s' is %s", hw_uart, board, label)
     return label
 
 
@@ -740,13 +829,13 @@ def normalize_dts_label(value: str) -> str:
 def format_uart_node_label_map(board: str) -> str:
     """Render the same UART label mapping resolve_uart_node_label() resolves
     against, for logging only."""
-    mapping = uart_node_label_map(board)
+    mapping = _discover_uart_node_labels(board)
     return ", ".join(f"{slot}={label}" for slot, label in mapping.items()) or "none"
 
 
 def _labeled_node(board: str, label: str) -> Any:
     """The node that carries devicetree label ``label``, or None."""
-    return get_edt(board).label2node.get(label)
+    return _get_edt(board).label2node.get(label)
 
 
 def _pinctrl_node(board: str, label: str) -> Any:
@@ -766,7 +855,6 @@ def rtt_node_exists(board: str, label: str) -> bool:
         board,
         ("rtt", label),
         lambda: _labeled_node(board, label) is not None,
-        lambda row: any(node["name"] == label for node in row.get("rtt", [])),
     )
 
 
@@ -782,24 +870,7 @@ def clock_enabled(board: str, label: str) -> bool:
         board,
         ("clock", label),
         build,
-        lambda row: any(
-            node["name"] == label and node["enabled"] for node in row.get("clocks", [])
-        ),
     )
-
-
-def _pinctrl_label_from_row(row: Mapping[str, Any], label: str) -> str | None:
-    """The label of the node that holds pinctrl for `label`: the node itself or the
-    parent the row gives its bus entry."""
-    pinctrl = row.get("pinctrl", [])
-    if label in pinctrl:
-        return label
-    for bus in ("uart", "spi", "i2c", "can"):
-        for node in row.get(bus, []):
-            if node["name"] == label:
-                parent = node.get("parent")
-                return parent if parent in pinctrl else None
-    return None
 
 
 def has_pinctrl_configured(board: str, label: str) -> bool:
@@ -811,7 +882,6 @@ def has_pinctrl_configured(board: str, label: str) -> bool:
         board,
         ("has_pinctrl", label),
         lambda: _pinctrl_node(board, label) is not None,
-        lambda row: _pinctrl_label_from_row(row, label) is not None,
     )
 
 
@@ -831,10 +901,6 @@ def get_gpio_port_size(board: str, label: str) -> int:
         board,
         ("gpio", label),
         build,
-        lambda row: next(
-            (node["ngpios"] for node in row.get("gpio", []) if node["name"] == label),
-            0,
-        ),
     )
 
 
@@ -848,9 +914,8 @@ def board_has_pm_states(board: str) -> bool:
         board,
         "pm_states",
         lambda: any(
-            "zephyr,power-state" in node.compats for node in get_edt(board).nodes
+            "zephyr,power-state" in node.compats for node in _get_edt(board).nodes
         ),
-        lambda row: row.get("pm_states", False),
     )
 
 
@@ -862,24 +927,10 @@ def board_has_cpu_freq_pstates(board: str) -> bool:
     return _cached_for_board(
         board,
         "cpu_freq_pstates",
-        lambda: any(node.name == "performance-states" for node in get_edt(board).nodes),
-        lambda row: row.get("cpu_freq_pstates", False),
+        lambda: any(
+            node.name == "performance-states" for node in _get_edt(board).nodes
+        ),
     )
-
-
-def _pin_property() -> str | None:
-    """The pin property of the family's pinctrl groups, for the families that remap
-    pins; the board table holds pinctrl states only for them. Asked only with a
-    board table row, so with a variant."""
-    from . import zephyr_variant
-
-    return getattr(zephyr_variant().family_module, "PROPERTY_NAME", None)
-
-
-def _states_from_row(row: Mapping[str, Any], label: str) -> list[dict[str, Any]] | None:
-    if (node := _pinctrl_label_from_row(row, label)) is None:
-        return None
-    return row.get("pinctrl_states", {}).get(node)
 
 
 def _pinctrl_states_for_node(node) -> list[tuple[str, list[str]]] | None:
@@ -907,14 +958,7 @@ def get_pinctrl_states(board: str, label: str) -> list[tuple[str, list[str]]] | 
         node = _pinctrl_node(board, label)
         return None if node is None else _pinctrl_states_for_node(node)
 
-    def from_row(row: Mapping[str, Any]) -> list[tuple[str, list[str]]] | None:
-        if _pin_property() is None:
-            return build()
-        if (states := _states_from_row(row, label)) is None:
-            return None
-        return [(state["node"], list(state["groups"])) for state in states]
-
-    return _cached_for_board(board, ("pinctrl_states", label), build, from_row)
+    return _cached_for_board(board, ("pinctrl_states", label), build)
 
 
 def get_pinctrl_state_names(board: str, label: str) -> list[str] | None:
@@ -929,14 +973,7 @@ def get_pinctrl_state_names(board: str, label: str) -> list[str] | None:
         names = [p.name for p in node.pinctrls]
         return names if all(name is not None for name in names) else None
 
-    def from_row(row: Mapping[str, Any]) -> list[str] | None:
-        if _pin_property() is None:
-            return build()
-        if (states := _states_from_row(row, label)) is None:
-            return None
-        return [state["name"] for state in states]
-
-    return _cached_for_board(board, ("pinctrl_state_names", label), build, from_row)
+    return _cached_for_board(board, ("pinctrl_state_names", label), build)
 
 
 def get_pinctrl_group_property(
@@ -960,20 +997,10 @@ def get_pinctrl_group_property(
             return None
         return prop.val
 
-    def from_row(row: Mapping[str, Any]) -> list[int] | None:
-        if property_name != _pin_property():
-            return build()
-        for states in row.get("pinctrl_states", {}).values():
-            for state in states:
-                if state["node"] == pinctrl_label:
-                    return state["groups"].get(group_name) or None
-        return None
-
     return _cached_for_board(
         board,
         ("pinctrl_group", pinctrl_label, group_name, property_name),
         build,
-        from_row,
     )
 
 
@@ -995,7 +1022,6 @@ def get_silabs_adc0_analog_buses(board: str) -> list[int]:
         board,
         "adc0_analog_bus",
         build,
-        lambda row: row.get("adc0_analog_bus", []),
     )
 
 
@@ -1055,13 +1081,12 @@ def get_board_features(board: str) -> list[str]:
         board,
         "features",
         lambda: _scan_board_features(board),
-        lambda row: row.get("features", []),
     )
 
 
 def _scan_board_features(board: str) -> list[str]:
     present_compats: set[str] = set()
-    for node in get_edt(board).nodes:
+    for node in _get_edt(board).nodes:
         present_compats.update(node.compats)
     return sorted(
         name
@@ -1077,17 +1102,16 @@ def get_board_yaml_supported(board: str) -> list[str]:
         board,
         "yaml_supported",
         lambda: _lookup_board_yaml_supported(board),
-        lambda row: row.get("supported", []),
     )
 
 
 def _lookup_board_yaml_supported(board: str) -> list[str]:
     # The devicetree step writes the board's folders to build_info.yml
-    get_edt(board)
+    _get_edt(board)
     try:
-        board_dir = _board_dirs(CORE.relative_build_path(".zephyr_dts") / _BUILD_INFO)[
-            0
-        ]
+        board_dir = read_board_dirs(
+            CORE.relative_build_path(".zephyr_dts") / BUILD_INFO
+        )[0]
     except (OSError, ValueError) as exc:
         _LOGGER.debug("[zephyr] No board folder for '%s': %s", board, exc)
         return []
@@ -1169,13 +1193,12 @@ def get_board_partitions(board: str) -> list[tuple[str, int, int]]:
         board,
         "partitions",
         lambda: _scan_board_partitions(board),
-        lambda row: row.get("partitions", []),
     )
 
 
 def _scan_board_partitions(board: str) -> list[tuple[str, int, int]]:
     partitions: list[tuple[str, int, int]] = []
-    for node in get_edt(board).nodes:
+    for node in _get_edt(board).nodes:
         if node.label is None or not node.regs:
             continue
         own_compats = set(node.compats)
@@ -1281,131 +1304,3 @@ _BUS_LOOKUP: dict[str, Callable[[str], list[str] | None]] = {
     "spi": get_spi_controller_labels,
     "uart": get_uart_controller_labels,
 }
-
-
-def board_row(board: str, variant: "ZephyrVariant") -> dict[str, Any]:
-    """The devicetree facts the board table stores for `board` of `variant`, which
-    every lookup works its answer out from. A change to them needs the tables
-    regenerated with script/generate-zephyr-boards.py."""
-    edt = get_edt(board)
-    row: dict[str, Any] = {}
-
-    def put(key: str, value: Any) -> None:
-        # A key with nothing to say is left out
-        if value:
-            row[key] = value
-
-    def entry(node: Any, **extra: Any) -> dict[str, Any]:
-        fields = {"name": node.labels[0], "enabled": node.status == "okay"}
-        return fields | {k: v for k, v in extra.items() if v is not None}
-
-    def nodes(match: Callable[[Any], bool], **extra: Callable[[Any], Any]) -> list:
-        return [
-            entry(node, **{k: f(node) for k, f in extra.items()})
-            for node in edt.nodes
-            if node.labels and match(node)
-        ]
-
-    put("console", _chosen_label(board, "zephyr,console"))
-    put("entropy", _chosen_label(board, "zephyr,entropy"))
-    for bus, labels in (
-        ("uart", get_uart_controller_labels(board)),
-        ("spi", get_spi_controller_labels(board)),
-        ("i2c", get_i2c_controller_labels(board)),
-        ("can", get_can_controller_labels(board)),
-    ):
-        put(
-            bus,
-            [
-                entry(node, parent=_label_of(node.parent))
-                for node in (edt.label2node[label] for label in labels)
-            ],
-        )
-    for node in edt.nodes:
-        if "watchdog0" in node.aliases and not node.labels:
-            raise EsphomeError(
-                f"Board {board}: its watchdog0 alias names {node.path}, which has "
-                "no label"
-            )
-    put(
-        "watchdog",
-        nodes(
-            lambda node: (
-                "watchdog0" in node.aliases or _binding_folder(node) == "watchdog"
-            ),
-            watchdog0=lambda node: True if "watchdog0" in node.aliases else None,
-        ),
-    )
-    put(
-        "gpio",
-        nodes(
-            lambda node: (
-                (prop := node.props.get("gpio-controller")) is not None and prop.val
-            ),
-            ngpios=lambda node: get_gpio_port_size(board, node.labels[0]),
-        ),
-    )
-    put(
-        "nfct",
-        nodes(
-            lambda node: bool(_NFCT_COMPATS & set(node.compats)),
-            compat=lambda node: next(c for c in node.compats if c in _NFCT_COMPATS),
-        ),
-    )
-    if variant.rng_compat is not None:
-        put("rng", nodes(lambda node: variant.rng_compat in node.compats))
-    put("clocks", nodes(lambda node: _binding_folder(node) == "clock"))
-    put("uicr", nodes(lambda node: "nordic,nrf-uicr" in node.compats))
-    put("rtt", nodes(lambda node: SEGGER_RTT_UART in node.compats))
-    put("cdc_acm", nodes(lambda node: "zephyr,cdc-acm-uart" in node.compats))
-    pinctrl = sorted(
-        (node.labels[0] for node in edt.nodes if node.labels and node.pinctrls),
-        key=_natural_key,
-    )
-    put("pinctrl", pinctrl)
-    if (prop_name := getattr(variant.family_module, "PROPERTY_NAME", None)) is not None:
-        put(
-            "pinctrl_states",
-            {
-                label: _states_for_row(board, edt.label2node[label], prop_name)
-                for label in pinctrl
-            },
-        )
-    put("adc0_analog_bus", get_silabs_adc0_analog_buses(board))
-    put("pm_states", board_has_pm_states(board))
-    put("cpu_freq_pstates", board_has_cpu_freq_pstates(board))
-    put("supported", get_board_yaml_supported(board))
-    put("features", get_board_features(board))
-    if variant.swap_methods:
-        put("partitions", get_board_partitions(board))
-    return row
-
-
-_NFCT_COMPATS = {"nordic,nrf-nfct", "nordic,nrf-nfct-v2"}
-
-
-def _label_of(node: Any) -> str | None:
-    return node.labels[0] if node is not None and node.labels else None
-
-
-def _states_for_row(board: str, node: Any, prop_name: str) -> list[dict[str, Any]]:
-    """The board table's pinctrl states of `node`; raises EsphomeError for a state
-    the lookups can't name."""
-    states = []
-    for pinctrl in node.pinctrls:
-        conf_nodes = pinctrl.conf_nodes
-        if not conf_nodes or not conf_nodes[0].labels or pinctrl.name is None:
-            raise EsphomeError(
-                f"Board {board}: pinctrl-{len(states)} of {node.path} needs a name "
-                "and a labeled first node"
-            )
-        # The first node only, as get_pinctrl_states() reads it
-        conf_node = conf_nodes[0]
-        groups = {}
-        for name, group in conf_node.children.items():
-            prop = group.props.get(prop_name)
-            groups[name] = list(prop.val) if prop is not None else []
-        states.append(
-            {"name": pinctrl.name, "node": conf_node.labels[0], "groups": groups}
-        )
-    return states

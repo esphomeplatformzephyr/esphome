@@ -120,9 +120,9 @@ def _config(
     return {CONF_BOARD: "chip1_dk", KEY_BOOTLOADER: "", CONF_FRAMEWORK: framework}
 
 
-def test_zephyr_mainline_default_is_its_minimum() -> None:
+def test_zephyr_mainline_default_is_not_below_its_minimum() -> None:
     assert (
-        cv.Version.parse(ZEPHYR_MAINLINE.default_version) == ZEPHYR_MAINLINE.min_version
+        cv.Version.parse(ZEPHYR_MAINLINE.default_version) >= ZEPHYR_MAINLINE.min_version
     )
 
 
@@ -492,7 +492,7 @@ def test_simg301_defaults_to_a_version_with_six301_support() -> None:
     from esphome.core import CORE  # noqa: PLC0415
 
     _simg301_schema({})
-    assert str(CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]) == "4.5.0"
+    assert str(CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]) == "4.5.1"
 
 
 @pytest.mark.parametrize("version", ["4.5.0", "4.5.1"])
@@ -525,7 +525,7 @@ def test_every_family_names_its_vendor_hals() -> None:
         assert all(h.startswith("hal_") for h in hals)
 
 
-def test_stm32c5_default_is_its_minimum() -> None:
+def test_stm32c5_default_is_not_below_its_minimum() -> None:
     manifest = VARIANTS["STM32C5"].manifest
-    assert cv.Version.parse(manifest.default_version) == manifest.min_version
+    assert cv.Version.parse(manifest.default_version) >= manifest.min_version
     assert manifest is ZEPHYR_MAINLINE

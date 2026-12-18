@@ -5,6 +5,7 @@ recursive-include esphome *.yaml
 recursive-include esphome *.cpp *.h *.tcc *.c
 recursive-include esphome *.py.script
 recursive-include esphome *.jinja
+recursive-include esphome *.zip
 recursive-include esphome LICENSE.txt
 recursive-include esphome requirements.txt
 recursive-include esphome *.cmake

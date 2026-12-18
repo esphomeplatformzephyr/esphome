@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit_tests.components.zephyr.zephyr_state import FakeEdt, FakeNode
+
 
 def test_adc_temperature_pin_is_deprecated(
     generate_main: Callable[[str | Path], str],
@@ -34,12 +36,16 @@ def test_adc_regular_pin_is_not_deprecated(
 
 def test_zephyr_adc_channel_node_name_is_hex(
     generate_main: Callable[[str | Path], str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Zephyr looks the channel node up by its unit address read as hex, so channel
     22 must be `channel@16`; `channel@22` is address 0x22 and the lookup misses."""
-    from esphome.components.zephyr import zephyr_data  # noqa: PLC0415
+    from esphome.components.zephyr import dts_lookup, zephyr_data  # noqa: PLC0415
     from esphome.components.zephyr.const import KEY_OVERLAY  # noqa: PLC0415
 
+    # The GPIO controllers of P014 and P100
+    edt = FakeEdt([FakeNode(["ioport0"]), FakeNode(["ioport1"])])
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
     generate_main("tests/component_tests/adc/test_adc_zephyr_ra4m1.yaml")
     overlay = "".join(zephyr_data()[KEY_OVERLAY].values())
 
@@ -82,8 +88,11 @@ def test_silabs_adc_reuses_board_analog_bus(
 ) -> None:
     """A bus+parity the board already allocates keeps its slot; others get slot 0."""
     from esphome.components import zephyr  # noqa: PLC0415
+    from esphome.components.zephyr import dts_lookup  # noqa: PLC0415
     from esphome.components.zephyr.const import KEY_OVERLAY  # noqa: PLC0415
 
+    edt = FakeEdt([FakeNode([f"gpio{port}"]) for port in "abcd"])
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
     monkeypatch.setattr(zephyr, "get_silabs_adc0_analog_buses", lambda _: board_buses)
 
     generate_main("tests/component_tests/adc/test_adc_zephyr_efr32mg24.yaml")

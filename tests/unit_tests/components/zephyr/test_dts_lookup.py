@@ -14,6 +14,7 @@ import sys
 import time
 from types import ModuleType, SimpleNamespace
 from typing import Any
+import zipfile
 
 import pytest
 
@@ -32,18 +33,20 @@ from esphome.components.zephyr.const import (
     KEY_ZEPHYR,
 )
 from esphome.components.zephyr.dts_lookup import (
+    DtsReadError,
     _bus_node_labels,
     _cached_for_board,
-    _DtsReadError,
     _find_board_yaml,
     _format_size,
+    _get_edt,
     _load_edtlib,
+    _stock_zip,
     clock_enabled,
+    devicetree_zip,
     get_board_partitions,
     get_board_yaml_supported,
     get_can_controller_labels,
     get_console_uart_label,
-    get_edt,
     get_i2c_controller_labels,
     get_pinctrl_group_property,
     get_pinctrl_states,
@@ -58,7 +61,6 @@ from esphome.components.zephyr.dts_lookup import (
 )
 from esphome.components.zephyr.framework_helpers import FrameworkSource
 from esphome.components.zephyr.variants import (
-    NRF_CONNECT_SDK,
     ZEPHYR_MAINLINE,
     ZephyrManifest,
     ZephyrVariant,
@@ -165,6 +167,7 @@ class _Step:
         )
         monkeypatch.setattr(dts_lookup, "_load_edtlib", self.edtlib_bases.append)
         monkeypatch.setattr(subprocess, "run", self._run)
+        monkeypatch.setattr(dts_lookup, "_stock_zip", lambda: None)
 
     def _install(self, framework_path: Path, toolchain: str) -> Path:
         self.installed.append((framework_path, toolchain))
@@ -174,7 +177,12 @@ class _Step:
         self.calls.append((cmd, kwargs))
         if self.raises is not None:
             raise self.raises
-        if self.edt is not None:
+        if "-B" not in cmd:
+            # gen_edt.py on a stored devicetree
+            if self.edt is not None:
+                out_file = Path(cmd[cmd.index("--edt-pickle-out") + 1])
+                out_file.write_bytes(pickle.dumps(self.edt))
+        elif self.edt is not None:
             out = Path(cmd[cmd.index("-B") + 1]) / "zephyr"
             out.mkdir(parents=True, exist_ok=True)
             data = self.edt if isinstance(self.edt, bytes) else pickle.dumps(self.edt)
@@ -221,13 +229,15 @@ def step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Step:
         KEY_SNIPPETS: [],
         KEY_SNIPPET_ROOT: None,
         KEY_APP_OVERLAY: None,
+        "sdk_source": None,
+        KEY_MODULE_OVERRIDES: {},
     }
     return _Step(tmp_path, monkeypatch)
 
 
 def test_get_edt_runs_zephyrs_dts_step(step: _Step) -> None:
     """package_helper runs the dts module as the build does, with the SDK's compiler."""
-    assert get_edt(BOARD) == {"nodes": 1}
+    assert _get_edt(BOARD) == {"nodes": 1}
 
     build_dir = CORE.relative_build_path(".zephyr_dts")
     [(cmd, kwargs)] = step.calls
@@ -264,7 +274,7 @@ def test_get_edt_reads_the_boards_extras(step: _Step, tmp_path: Path) -> None:
     data[KEY_SNIPPET_ROOT] = tmp_path / "snippets"
     data[KEY_APP_OVERLAY] = '&uart0 { status = "okay"; };'
 
-    get_edt(BOARD)
+    _get_edt(BOARD)
 
     overlay = CORE.relative_build_path(".zephyr_dts", "user_app.overlay")
     [(cmd, _)] = step.calls
@@ -287,7 +297,7 @@ def test_get_edt_shares_a_board_root_with_its_shield(
     CORE.data[KEY_ZEPHYR][KEY_BOARD_ROOT] = tmp_path / "boards"
     CORE.data[KEY_ZEPHYR][KEY_SHIELD_ROOT] = tmp_path / "boards"
 
-    get_edt(BOARD)
+    _get_edt(BOARD)
 
     [(cmd, _)] = step.calls
     assert f"-DBOARD_ROOT={tmp_path / 'boards'}" in cmd
@@ -295,7 +305,7 @@ def test_get_edt_shares_a_board_root_with_its_shield(
 
 def test_get_edt_reruns_when_the_app_overlay_is_edited(step: _Step) -> None:
     CORE.data[KEY_ZEPHYR][KEY_APP_OVERLAY] = "/ { };"
-    get_edt(BOARD)
+    _get_edt(BOARD)
     overlay = CORE.relative_build_path(".zephyr_dts", "user_app.overlay")
     touch(overlay, -500)
     # Unchanged text keeps the file's time, so the last run is reused
@@ -307,6 +317,13 @@ def test_get_edt_reruns_when_the_app_overlay_is_edited(step: _Step) -> None:
     assert len(step.calls) == 2
 
 
+def test_extra_cmake_arguments_come_before_the_script(step: _Step) -> None:
+    """CMake ignores options after -P <script>."""
+    dts_lookup.reuse_or_build_edt(BOARD, ["--trace-expand"])
+    [(cmd, _)] = step.calls
+    assert cmd.index("--trace-expand") < cmd.index("-P")
+
+
 def test_get_edt_with_a_relative_build_path(
     step: _Step, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -314,7 +331,7 @@ def test_get_edt_with_a_relative_build_path(
     monkeypatch.chdir(tmp_path)
     CORE.build_path = Path("build")
 
-    assert get_edt(BOARD) == {"nodes": 1}
+    assert _get_edt(BOARD) == {"nodes": 1}
 
     [(cmd, _)] = step.calls
     build_dir = tmp_path / "build" / ".zephyr_dts"
@@ -331,7 +348,7 @@ def test_get_edt_uses_the_configured_environment(step: _Step) -> None:
         PATH="configured-path",
     )
 
-    get_edt(BOARD)
+    _get_edt(BOARD)
 
     [(_, kwargs)] = step.calls
     env = kwargs["env"]
@@ -341,9 +358,9 @@ def test_get_edt_uses_the_configured_environment(step: _Step) -> None:
 
 
 def test_get_edt_is_read_once_per_board(step: _Step) -> None:
-    first = get_edt(BOARD)
-    assert get_edt(BOARD) is first
-    get_edt("nucleo_c562re")
+    first = _get_edt(BOARD)
+    assert _get_edt(BOARD) is first
+    _get_edt("nucleo_c562re")
     assert [cmd[1] for cmd, _ in step.calls] == [
         f"-DBOARD={BOARD}",
         "-DBOARD=nucleo_c562re",
@@ -363,7 +380,7 @@ def test_get_edt_logs_zephyrs_warnings_at_debug(
     """Zephyr's warnings, without its loading notice; nothing when only the notice."""
     step.result = subprocess.CompletedProcess([], 0, stdout="", stderr=stderr)
     with caplog.at_level(logging.DEBUG, logger=dts_lookup.__name__):
-        get_edt(BOARD)
+        _get_edt(BOARD)
     messages = [
         r.getMessage()
         for r in caplog.records
@@ -431,9 +448,9 @@ def _stale_pickle(step: _Step) -> None:
     ("setup", "message"),
     [
         (_timeout, "Zephyr's devicetree step timed out"),
-        (_no_cmake, "can't run CMake: no cmake"),
+        (_no_cmake, "can't run .*cmake: no cmake"),
         (_cmake_error, "CMake Error: Invalid BOARD"),
-        (_silent_failure, "CMake exit code 2"),
+        (_silent_failure, "exit code 2"),
         (_stdout_only_failure, "line 3\nline 4\n(.|\n)*line 12$"),
         pytest.param(
             _denied("unlink"), "can't prepare the run: denied", id="unlink_denied"
@@ -456,19 +473,19 @@ def test_get_edt_failures(
     with pytest.raises(
         EsphomeError, match=f"Can't read the devicetree of board '{BOARD}': {message}"
     ):
-        get_edt(BOARD)
+        _get_edt(BOARD)
     assert BOARD not in CORE.data[KEY_ZEPHYR][KEY_BOARD_EDT_CACHE]
 
 
 def _second_build(board: str = BOARD) -> Any:
     """`board`'s devicetree in a new build: the per-build cache is empty."""
     CORE.data[KEY_ZEPHYR][KEY_BOARD_EDT_CACHE] = {}
-    return get_edt(board)
+    return _get_edt(board)
 
 
 def test_get_edt_reuses_the_last_run(step: _Step) -> None:
     """A new build with no input changed loads the last run's pickle without CMake."""
-    get_edt(BOARD)
+    _get_edt(BOARD)
     step.edt = {"nodes": "not read"}
     assert _second_build() == {"nodes": 1}
     assert len(step.calls) == 1
@@ -480,7 +497,7 @@ def test_get_edt_reuses_the_last_run(step: _Step) -> None:
 def test_get_edt_reuses_a_board_without_the_cmake_file(step: _Step, name: str) -> None:
     """Most boards have none; Zephyr then doesn't read it."""
     getattr(step, name).unlink()
-    get_edt(BOARD)
+    _get_edt(BOARD)
     _second_build()
     assert len(step.calls) == 1
 
@@ -491,7 +508,7 @@ def test_get_edt_reruns_when_the_cmake_file_is_added(
 ) -> None:
     path: Path = getattr(step, name)
     path.unlink()
-    get_edt(BOARD)
+    _get_edt(BOARD)
     # Written before the last run, so only the input list shows it
     path.write_text("", encoding="utf-8")
     touch(path, -10)
@@ -543,7 +560,7 @@ def test_get_edt_watches_each_input_from_its_folder(
     path.write_text("", encoding="utf-8")
     touch(path, -1000)
     monkeypatch.chdir(tmp_path)
-    get_edt(BOARD)
+    _get_edt(BOARD)
     _second_build()
     assert len(step.calls) == 1
     touch(path, 10)
@@ -693,7 +710,7 @@ def test_get_edt_reruns_when_an_input_changed(
     change: Callable[[_Step], None],
     reason: str,
 ) -> None:
-    get_edt(BOARD)
+    _get_edt(BOARD)
     change(step)
     step.edt = {"nodes": 2}
     with caplog.at_level(logging.INFO, logger=dts_lookup.__name__):
@@ -710,7 +727,7 @@ def test_get_edt_reruns_when_an_input_changed(
 
 def test_get_edt_reruns_for_another_board(step: _Step) -> None:
     """The rerun's arguments are saved, so the build after it reuses it."""
-    get_edt(BOARD)
+    _get_edt(BOARD)
     _second_build("nucleo_c562re")
     _second_build("nucleo_c562re")
     assert [cmd[1] for cmd, _ in step.calls] == [
@@ -723,7 +740,7 @@ def test_get_edt_reuses_a_run_without_the_bindings_list(
     step: _Step, caplog: pytest.LogCaptureFixture
 ) -> None:
     step.writes_bindings = False
-    get_edt(BOARD)
+    _get_edt(BOARD)
     _second_build()
     assert len(step.calls) == 1
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
@@ -731,7 +748,7 @@ def test_get_edt_reuses_a_run_without_the_bindings_list(
 
 def test_get_edt_drops_the_bindings_list_of_an_earlier_run(step: _Step) -> None:
     """A run on an SDK that writes none doesn't take the list an earlier one left."""
-    get_edt(BOARD)
+    _get_edt(BOARD)
     step.writes_bindings = False
     _second_build("nucleo_c562re")
     assert str(step.binding) not in _args_file().read_text()
@@ -744,7 +761,7 @@ def test_get_edt_ignores_the_shell_environment(
 ) -> None:
     """A shell variable neither reaches the step nor causes a rerun."""
     monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "first.overlay")
-    get_edt(BOARD)
+    _get_edt(BOARD)
     monkeypatch.setenv("EXTRA_DTC_OVERLAY_FILE", "second.overlay")
     _second_build()
     [(_, kwargs)] = step.calls
@@ -754,13 +771,13 @@ def test_get_edt_ignores_the_shell_environment(
 def test_get_edt_saves_no_environment_values(step: _Step) -> None:
     """Only a hash of the environment is written; it may hold secrets."""
     _configured_env().update(SOME_TOKEN="secret-value")
-    get_edt(BOARD)
+    _get_edt(BOARD)
     assert "secret-value" not in _args_file().read_text()
 
 
 def test_get_edt_failed_run_leaves_nothing_to_reuse(step: _Step) -> None:
     """A run that fails after Zephyr wrote edt.pickle; the next build runs again."""
-    get_edt(BOARD)
+    _get_edt(BOARD)
     touch(step.dts, 10)
     _cmake_error(step)
     with pytest.raises(EsphomeError, match="Invalid BOARD"):
@@ -782,7 +799,7 @@ def test_get_edt_when_the_run_args_cant_be_saved(
         raise EsphomeError(f"Could not write file at {path}") from OSError("disk full")
 
     monkeypatch.setattr(dts_lookup, "write_file", _fail)
-    assert get_edt(BOARD) == {"nodes": 1}
+    assert _get_edt(BOARD) == {"nodes": 1}
     assert "disk full); the next build reads the devicetree again" in caplog.text
     _second_build()
     assert len(step.calls) == 2
@@ -797,7 +814,7 @@ def test_get_edt_when_the_input_files_cant_be_listed(
         raise ValueError("zephyr.dts.d lists no sources")
 
     monkeypatch.setattr(dts_lookup, "_input_files", _fail)
-    assert get_edt(BOARD) == {"nodes": 1}
+    assert _get_edt(BOARD) == {"nodes": 1}
     assert not _args_file().exists()
     assert (
         "Can't list the devicetree step's input files (zephyr.dts.d lists no "
@@ -808,7 +825,301 @@ def test_get_edt_when_the_input_files_cant_be_listed(
 def test_get_edt_without_a_variant() -> None:
     CORE.data[KEY_ZEPHYR] = {}
     with pytest.raises(EsphomeError, match="This build has no Zephyr variant"):
-        get_edt(BOARD)
+        _get_edt(BOARD)
+
+
+STORED_VERSION = "4.5.0"
+STORED_FILES = {
+    "zephyr.dts.pre": '# 1 "@WORKSPACE@/zephyr/boards/x.dts"\n/ { };\n',
+    "gen_edt.json": json.dumps(["--bindings-dirs", "@WORKSPACE@/zephyr/dts/bindings"]),
+    "build_info.yml": json.dumps(
+        {"cmake": {"board": {"path": ["@WORKSPACE@/zephyr/boards/x"]}}}
+    ),
+}
+
+
+class _Stored:
+    """A zip of stored devicetrees that the build may use."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.write()
+
+    def write(self, index: Any = None, **changes: str | None) -> None:
+        """Write the zip with BOARD's files, some changed or, when None, left out."""
+        files = STORED_FILES | {
+            name.replace("__", "."): text for name, text in changes.items()
+        }
+        if index is None:
+            index = {"version": STORED_VERSION, "format": 1, "boards": [BOARD]}
+        with zipfile.ZipFile(self.path, "w") as stored:
+            stored.writestr("index.json", json.dumps(index))
+            for name, text in files.items():
+                if text is not None:
+                    stored.writestr(f"{BOARD}/{name}", text)
+
+
+@pytest.fixture
+def stored(step: _Step, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Stored:
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: cv.Version.parse(STORED_VERSION)}
+    result = _Stored(tmp_path / "stored.zip")
+    monkeypatch.setattr(dts_lookup, "_stock_zip", lambda: result.path)
+    return result
+
+
+def _programs(step: _Step) -> list[str]:
+    """What each run started: CMake for the live read, gen_edt.py for a stored one."""
+    return ["cmake" if "-B" in cmd else Path(cmd[1]).name for cmd, _ in step.calls]
+
+
+def test_get_edt_uses_the_stored_devicetree(step: _Step, stored: _Stored) -> None:
+    """Zephyr's own gen_edt.py reads it, with the paths of this workspace."""
+    assert _get_edt(BOARD) == {"nodes": 1}
+
+    build_dir = CORE.relative_build_path(".zephyr_dts")
+    workspace = step.workspace.as_posix()
+    [(cmd, kwargs)] = step.calls
+    assert cmd == [
+        str(step.python),
+        str(step.gen_edt),
+        "--dts",
+        str(build_dir / "zephyr" / "zephyr.dts.pre"),
+        "--dts-out",
+        str(build_dir / "zephyr" / "zephyr.dts"),
+        "--edt-pickle-out",
+        str(build_dir / "zephyr" / "edt.pickle"),
+        "--bindings-dirs",
+        f"{workspace}/zephyr/dts/bindings",
+    ]
+    assert kwargs["cwd"] == step.workspace
+    assert (build_dir / "zephyr" / "zephyr.dts.pre").read_text() == (
+        f'# 1 "{workspace}/zephyr/boards/x.dts"\n/ {{ }};\n'
+    )
+    # Where the live read leaves it
+    assert dts_lookup.read_board_dirs(build_dir / "build_info.yml") == [
+        step.workspace / "zephyr" / "boards" / "x"
+    ]
+    # Before unpickling: edt.pickle's classes come from the workspace's edtlib
+    assert step.edtlib_bases == [step.workspace / "zephyr"]
+
+
+def test_get_edt_in_a_workspace_with_a_quote_in_its_path(
+    step: _Step, stored: _Stored
+) -> None:
+    """Such as a data folder named so; JSON and line markers need it escaped."""
+    workspace = Path('/my "x" dir')
+    step.monkeypatch.setattr(
+        dts_lookup, "get_build_paths", lambda *_: (step.python, workspace)
+    )
+    assert _get_edt(BOARD) == {"nodes": 1}
+    [(cmd, _)] = step.calls
+    assert cmd[-1] == f"{workspace.as_posix()}/zephyr/dts/bindings"
+    dts = CORE.relative_build_path(".zephyr_dts") / "zephyr" / "zephyr.dts.pre"
+    assert dts.read_text().startswith('# 1 "/my \\"x\\" dir/zephyr/boards/x.dts"')
+
+
+def test_get_edt_reuses_the_last_stored_run(step: _Step, stored: _Stored) -> None:
+    _get_edt(BOARD)
+    step.edt = {"nodes": "not read"}
+    assert _second_build() == {"nodes": 1}
+    assert len(step.calls) == 1
+
+
+def _other_dts(step: _Step, stored: _Stored) -> None:
+    stored.write(zephyr__dts__pre="/ { changed; };")
+
+
+def _other_args(step: _Step, stored: _Stored) -> None:
+    stored.write(gen_edt__json='["--edtlib-Werror"]')
+
+
+def _lost_pickle(step: _Step, stored: _Stored) -> None:
+    (_out_dir() / "edt.pickle").unlink()
+
+
+def _damaged_pickle(step: _Step, stored: _Stored) -> None:
+    (_out_dir() / "edt.pickle").write_bytes(b"not a pickle")
+
+
+@pytest.mark.parametrize(
+    "change", [_other_dts, _other_args, _lost_pickle, _damaged_pickle]
+)
+def test_get_edt_reruns_for_another_stored_devicetree(
+    step: _Step, stored: _Stored, change: Callable[[_Step, _Stored], None]
+) -> None:
+    _get_edt(BOARD)
+    change(step, stored)
+    step.edt = {"nodes": 2}
+    assert _second_build() == {"nodes": 2}
+    assert _programs(step) == ["gen_edt.py"] * 2
+
+
+def test_get_edt_reads_a_board_that_is_not_stored(
+    step: _Step, stored: _Stored, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Such as a board of the user's own; nothing is wrong, so no warning."""
+    _get_edt("my_board")
+    assert _programs(step) == ["cmake"]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def _damaged_data(stored: _Stored) -> None:
+    """The zip opens, but the compressed index in it can't be unpacked."""
+    with zipfile.ZipFile(stored.path, "w", zipfile.ZIP_DEFLATED) as damaged:
+        damaged.writestr("index.json", "x" * 100)
+        start = damaged.getinfo("index.json").header_offset + 30 + len("index.json")
+    data = bytearray(stored.path.read_bytes())
+    data[start] = 0xFF
+    stored.path.write_bytes(data)
+
+
+def _index(**changes: Any) -> Callable[[_Stored], None]:
+    index = {"version": STORED_VERSION, "format": 1, "boards": [BOARD]} | changes
+    return lambda stored: stored.write(index)
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        pytest.param(
+            lambda stored: stored.path.write_bytes(b"PK"), "BadZipFile", id="no_zip"
+        ),
+        pytest.param(lambda stored: stored.path.unlink(), "FileNotFound", id="gone"),
+        pytest.param(_damaged_data, "error('Error -3", id="damaged_data"),
+        pytest.param(_index(version="4.4.0"), "(1, '4.4.0'), not", id="version"),
+        pytest.param(_index(format=2), "(2, '4.5.0'), not", id="format"),
+        pytest.param(lambda stored: stored.write([]), "TypeError", id="index"),
+        pytest.param(
+            lambda stored: stored.write(gen_edt__json=None), "KeyError", id="file_gone"
+        ),
+        pytest.param(
+            lambda stored: stored.write(gen_edt__json="{x"),
+            "can't read gen_edt.json",
+            id="damaged_args",
+        ),
+    ],
+)
+def test_get_edt_reads_live_when_the_zip_is_unusable(
+    step: _Step,
+    stored: _Stored,
+    caplog: pytest.LogCaptureFixture,
+    damage: Callable[[_Stored], None],
+    reason: str,
+) -> None:
+    """The user is told why the slower read runs."""
+    damage(stored)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert _programs(step) == ["cmake"]
+    assert f"Can't use the stored devicetree of board {BOARD}" in caplog.text
+    assert reason in caplog.text
+
+
+def test_get_edt_reads_live_when_gen_edt_fails(
+    step: _Step, stored: _Stored, caplog: pytest.LogCaptureFixture
+) -> None:
+    run = step._run
+
+    def _fail_gen_edt(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        result = run(cmd, **kwargs)
+        if "-B" in cmd:
+            return result
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="devicetree error")
+
+    step.monkeypatch.setattr(subprocess, "run", _fail_gen_edt)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert _programs(step) == ["gen_edt.py", "cmake"]
+    assert "devicetree error" in caplog.text
+
+
+def test_get_edt_reads_live_when_the_stored_run_cant_be_prepared(
+    step: _Step, stored: _Stored, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_text = Path.write_text
+
+    def _denied_dts(path: Path, *args: Any, **kwargs: Any) -> int:
+        if path.name == "zephyr.dts.pre":
+            raise PermissionError("denied")
+        return write_text(path, *args, **kwargs)
+
+    step.monkeypatch.setattr(Path, "write_text", _denied_dts)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert _programs(step) == ["cmake"]
+    assert "can't prepare the run: denied" in caplog.text
+
+
+def test_get_edt_switching_between_stored_and_live(
+    step: _Step, stored: _Stored
+) -> None:
+    """Both write the same edt.pickle, so neither may take the other's for its own."""
+    zip_path = stored.path
+    for path, edt in ((zip_path, 1), (None, 2), (zip_path, 3), (None, 4)):
+        step.monkeypatch.setattr(dts_lookup, "_stock_zip", lambda path=path: path)
+        step.edt = {"nodes": edt}
+        assert _second_build() == {"nodes": edt}
+    assert _programs(step) == ["gen_edt.py", "cmake"] * 2
+
+
+def test_get_edt_when_the_stored_run_cant_be_saved(
+    step: _Step, stored: _Stored, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The devicetree is still returned; only the next build pays a rerun."""
+
+    def _fail(path: Path, text: str) -> None:
+        raise EsphomeError(f"Could not write file at {path}") from OSError("disk full")
+
+    step.monkeypatch.setattr(dts_lookup, "write_file", _fail)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert "disk full); the next build reads the devicetree again" in caplog.text
+    _second_build()
+    assert _programs(step) == ["gen_edt.py"] * 2
+
+
+def test_devicetree_zip() -> None:
+    components = Path(dts_lookup.__file__).parent.parent
+    assert devicetree_zip("stm32", "zephyr", "4.5.0") == (
+        components / "stm32" / "zephyr_variants" / "zephyr_4.5.0_devicetree.zip"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "environment", "changes", "found"),
+    [
+        ("4.5.0", {}, {}, True),
+        ("4.6.0", {}, {}, False),
+        # Zephyr reads many of its settings from the environment
+        ("4.5.0", {"EXTRA_DTC_OVERLAY_FILE": "my.overlay"}, {}, False),
+        ("4.5.0", {}, {KEY_BOARD_ROOT: Path("/boards")}, False),
+        ("4.5.0", {}, {KEY_SHIELDS: ["a_shield"]}, False),
+        ("4.5.0", {}, {KEY_SNIPPETS: ["a_snippet"]}, False),
+        ("4.5.0", {}, {KEY_APP_OVERLAY: "/ { };"}, False),
+        # A fork or another module may change the board at the same version
+        ("4.5.0", {}, {"sdk_source": {"type": "local", "path": "/zephyr"}}, False),
+        ("4.5.0", {}, {KEY_MODULE_OVERRIDES: {"hal_stm32": "v1.0.0"}}, False),
+    ],
+)
+def test_stock_zip(
+    step: _Step,
+    tmp_path: Path,
+    version: str,
+    environment: dict[str, str],
+    changes: dict[str, Any],
+    found: bool,
+) -> None:
+    """Only for a Zephyr with stored devicetrees that nothing changes."""
+
+    def _zip(platform: str, framework_type: str, version: str) -> Path:
+        return tmp_path / f"{platform}_{framework_type}_{version}.zip"
+
+    _zip("stm32", "zephyr", "4.5.0").touch()
+    step.monkeypatch.setattr(dts_lookup, "devicetree_zip", _zip)
+    CORE.data[KEY_CORE] = {
+        KEY_TARGET_PLATFORM: "stm32",
+        KEY_FRAMEWORK_VERSION: cv.Version.parse(version),
+    }
+    _configured_env().update(environment)
+    CORE.data[KEY_ZEPHYR].update(changes)
+    expected = _zip("stm32", "zephyr", "4.5.0") if found else None
+    assert _stock_zip() == expected
 
 
 def _edtlib_src(base: Path) -> Path:
@@ -840,12 +1151,12 @@ def test_load_edtlib_with_a_broken_copy(
     _edtlib_src(tmp_path)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(sys, "modules", dict(sys.modules))
-    with pytest.raises(_DtsReadError, match="can't load edtlib from .*: "):
+    with pytest.raises(DtsReadError, match="can't load edtlib from .*: "):
         _load_edtlib(tmp_path)
 
 
 def test_load_edtlib_without_the_workspace_copy(tmp_path: Path) -> None:
-    with pytest.raises(_DtsReadError, match="has no devicetree library"):
+    with pytest.raises(DtsReadError, match="has no devicetree library"):
         _load_edtlib(tmp_path)
 
 
@@ -858,7 +1169,7 @@ def test_cached_for_board_builds_once_per_board_and_name() -> None:
             built.append((board, name))
             return value
 
-        return _cached_for_board(board, name, build, None)
+        return _cached_for_board(board, name, build)
 
     for _ in range(2):
         assert lookup(BOARD, "a", [1]) == [1]
@@ -882,7 +1193,7 @@ def test_cached_for_board_keeps_nothing_when_build_raises() -> None:
         raise EsphomeError("no devicetree")
 
     with pytest.raises(EsphomeError, match="no devicetree"):
-        _cached_for_board(BOARD, "a", build, None)
+        _cached_for_board(BOARD, "a", build)
     assert CORE.data[KEY_ZEPHYR][KEY_BOARD_LOOKUP_CACHE] == {}
 
 
@@ -895,14 +1206,26 @@ def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeEdt]:
     ) -> FakeEdt:
         CORE.data[KEY_ZEPHYR] = {}
         edt = FakeEdt(nodes, chosen_nodes or {})
-        monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
+        monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+        monkeypatch.setattr(
+            zephyr,
+            "zephyr_variant",
+            lambda: SimpleNamespace(compatible_watchdogs=(_WDT_COMPAT,)),
+        )
         return edt
 
     return _set
 
 
+_WDT_COMPAT: str = "st,stm32-watchdog"
+
+
 def _uart(label: str, status: str = "okay") -> FakeNode:
     return FakeNode([label], ["uart"], status)
+
+
+def _cdc_acm(label: str, status: str = "okay") -> FakeNode:
+    return FakeNode([label], ["uart"], status, compats=["zephyr,cdc-acm-uart"])
 
 
 def test_bus_node_labels_enabled_first(board_edt: Callable[..., FakeEdt]) -> None:
@@ -1010,8 +1333,11 @@ def test_rng_node_label(
     [
         # Zephyr's own choice, whatever its compatible
         (FakeNode(["trng"], [], compats=["nxp,els-trng"]), "trng"),
-        # One without a label can't be referenced: the compatible's node
-        (FakeNode([], [], compats=["st,stm32-rng"]), "rng"),
+        # One without a label, by its path
+        (
+            FakeNode([], [], path="/soc/rng@420c0800", compats=["st,stm32-rng"]),
+            "{/soc/rng@420c0800}",
+        ),
     ],
 )
 def test_rng_node_label_from_zephyr_entropy(
@@ -1024,50 +1350,54 @@ def test_rng_node_label_from_zephyr_entropy(
     assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
 
 
-_WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml"
-
-
 @pytest.mark.parametrize(
     ("nodes", "expected"),
     [
         # The board already aliases watchdog0 to an enabled node
-        ([FakeNode(["wdt0"], [], aliases=["watchdog0"])], ("wdt0", True)),
-        ([FakeNode([], [], aliases=["watchdog0"])], (None, True)),
-        # STM32 shape: a watchdog node exists, found by its binding, but nothing
-        # aliases it
         (
             [
                 FakeNode(
-                    ["uart0"], [], binding_path="/zephyr/dts/bindings/serial/x.yaml"
-                ),
-                FakeNode([], [], binding_path=_WDT_BINDING),
-                FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
+                    ["wdt0"], [], aliases=["watchdog0"], matching_compat=_WDT_COMPAT
+                )
             ],
-            ("wwdg", False),
+            ("wdt0", True),
+        ),
+        (
+            [FakeNode([], [], aliases=["watchdog0"], matching_compat=_WDT_COMPAT)],
+            (None, True),
+        ),
+        # A watchdog node exists, but nothing aliases it
+        (
+            [
+                FakeNode(["uart0"], [], matching_compat="st,stm32-uart"),
+                FakeNode([], [], matching_compat=_WDT_COMPAT),
+                FakeNode(["iwdg"], [], status="disabled", matching_compat=_WDT_COMPAT),
+            ],
+            ("iwdg", False),
         ),
         # An alias on a disabled node doesn't count as working
         (
             [
                 FakeNode(
-                    ["wwdg"],
+                    ["iwdg"],
                     [],
                     status="disabled",
                     aliases=["watchdog0"],
-                    binding_path=_WDT_BINDING,
+                    matching_compat=_WDT_COMPAT,
                 )
             ],
-            ("wwdg", False),
+            ("iwdg", False),
         ),
         # The board's alias wins over a guess even when its node is disabled
         (
             [
-                FakeNode(["wdt30"], [], status="disabled", binding_path=_WDT_BINDING),
+                FakeNode(["wdt30"], [], status="disabled", matching_compat=_WDT_COMPAT),
                 FakeNode(
                     ["wdt31"],
                     [],
                     status="disabled",
                     aliases=["watchdog0"],
-                    binding_path=_WDT_BINDING,
+                    matching_compat=_WDT_COMPAT,
                 ),
             ],
             ("wdt31", False),
@@ -1075,8 +1405,8 @@ _WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml
         # Without an alias, an enabled watchdog before a disabled one listed first
         (
             [
-                FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
-                FakeNode(["iwdg"], [], binding_path=_WDT_BINDING),
+                FakeNode(["wdt0"], [], status="disabled", matching_compat=_WDT_COMPAT),
+                FakeNode(["iwdg"], [], matching_compat=_WDT_COMPAT),
             ],
             ("iwdg", False),
         ),
@@ -1099,7 +1429,7 @@ def test_watchdog_node_label(
 @pytest.mark.parametrize(
     ("others", "expected", "instead"),
     [
-        ([FakeNode(["iwdg"], [], binding_path=_WDT_BINDING)], "iwdg", "iwdg"),
+        ([FakeNode(["iwdg"], [], matching_compat=_WDT_COMPAT)], "iwdg", "iwdg"),
         ([], None, "no watchdog"),
     ],
 )
@@ -1116,7 +1446,7 @@ def test_watchdog_node_label_unlabeled_alias(
         [],
         status="disabled",
         aliases=["watchdog0"],
-        binding_path=_WDT_BINDING,
+        matching_compat=_WDT_COMPAT,
         path="/soc/watchdog@40003000",
     )
     board_edt([aliased, *others])
@@ -1149,49 +1479,128 @@ def test_console_uart_label(
 
 
 @pytest.mark.parametrize(
-    ("console", "labels"),
-    [
-        # UART0 is the console whatever its name
-        (_uart("usart2"), ["usart2", "lpuart1", "usart1"]),
-        # No console, or one without a label: every UART from UART0
-        (None, ["lpuart1", "usart2", "usart1"]),
-        (FakeNode([], []), ["lpuart1", "usart2", "usart1"]),
-    ],
+    ("name", "label"),
+    [("USART1", "usart1"), ("usart2", "usart2"), ("LPUART1", "lpuart1")],
 )
 def test_resolve_uart_node_label(
-    board_edt: Callable[..., FakeEdt], console: FakeNode | None, labels: list[str]
+    board_edt: Callable[..., FakeEdt], name: str, label: str
 ) -> None:
-    """After the console, the UARTs by label, enabled ones first."""
+    """The name is the label in any case, enabled or not, and the console doesn't
+    change it."""
+    console = _uart("usart2")
     edt = board_edt(
-        [_uart("usart1", "disabled"), _uart("usart2"), _uart("lpuart1")],
+        [_uart("usart1", "disabled"), console, _uart("lpuart1")],
         _console(console),
     )
     for _ in range(2):
-        assert [
-            resolve_uart_node_label("nucleo_c5a3zg", f"UART{i}") for i in range(3)
-        ] == labels
+        assert resolve_uart_node_label("nucleo_c5a3zg", name) == label
     # The UART map is worked out once
     assert edt.scans == 1
 
 
+@pytest.mark.parametrize(
+    ("nodes", "label"),
+    [
+        # Enabled before disabled
+        (
+            [_cdc_acm("cdc_acm_uart0", "disabled"), _cdc_acm("cdc_acm_uart1")],
+            "cdc_acm_uart1",
+        ),
+        # Then by label
+        ([_cdc_acm("cdc_acm_uart10"), _cdc_acm("cdc_acm_uart2")], "cdc_acm_uart2"),
+    ],
+)
+def test_resolve_uart_node_label_usb_cdc(
+    board_edt: Callable[..., FakeEdt], nodes: list[FakeNode], label: str
+) -> None:
+    board_edt([_uart("usart1"), *nodes])
+    assert resolve_uart_node_label("xiao_stm32c5", "USB_CDC") == label
+    # Its own name still works
+    assert resolve_uart_node_label("xiao_stm32c5", label.upper()) == label
+
+
+@pytest.mark.parametrize(
+    ("nodes", "name", "error"),
+    [
+        (
+            [_uart("usart2"), _uart("lpuart1")],
+            "UART0",
+            r"no 'UART0': its devicetree has 2 UART\(s\): LPUART1, USART2$",
+        ),
+        ([_uart("usart1")], "USB_CDC", r"no 'USB_CDC': .* 1 UART\(s\): USART1$"),
+        ([], "USART1", r"0 UART\(s\): none$"),
+        # USB_CDC is a second name, not a second UART
+        (
+            [_cdc_acm("cdc_acm_uart0")],
+            "UART0",
+            r"1 UART\(s\): USB_CDC, CDC_ACM_UART0$",
+        ),
+    ],
+)
 def test_resolve_uart_node_label_rejects_a_missing_uart(
     board_edt: Callable[..., FakeEdt],
+    nodes: list[FakeNode],
+    name: str,
+    error: str,
 ) -> None:
-    console = _uart("usart2")
-    board_edt([console, _uart("lpuart1")], _console(console))
-    with pytest.raises(
-        EsphomeError,
-        match=r"no 'UART2': its devicetree has 2 UART\(s\): UART0=usart2, UART1=lpuart1$",
-    ):
-        resolve_uart_node_label("nucleo_c5a3zg", "UART2")
+    board_edt(nodes)
+    with pytest.raises(EsphomeError, match=error):
+        resolve_uart_node_label("nucleo_c5a3zg", name)
 
 
-def test_resolve_uart_node_label_on_a_board_without_uarts(
+@pytest.mark.parametrize(
+    ("wwdg", "iwdg", "expected", "warnings"),
+    [
+        # The fallback skips the unlisted one
+        (("disabled", []), ("disabled", []), ("iwdg", False), []),
+        # An alias to an unlisted one counts as no alias (nucleo_f401re)
+        (
+            ("okay", ["watchdog0"]),
+            ("disabled", []),
+            ("iwdg", False),
+            [
+                (
+                    "Board 'nucleo_c5a3zg': its watchdog0 alias names "
+                    "/soc/watchdog@40002c00, which is st,stm32-window-watchdog, not "
+                    "in the variant's compatible_watchdogs; using iwdg instead"
+                )
+            ],
+        ),
+        # An alias to a listed one (nucleo_c5a3zg)
+        (("okay", []), ("okay", ["watchdog0"]), ("iwdg", True), []),
+    ],
+)
+def test_watchdog_node_label_variant_compatibles(
     board_edt: Callable[..., FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    wwdg: tuple[str, list[str]],
+    iwdg: tuple[str, list[str]],
+    expected: tuple[str | None, bool],
+    warnings: list[str],
 ) -> None:
-    board_edt([])
-    with pytest.raises(EsphomeError, match=r"0 UART\(s\): none$"):
-        resolve_uart_node_label("nucleo_c5a3zg", "UART0")
+    """A watchdog whose compatible the variant doesn't list is never picked."""
+    board_edt(
+        [
+            FakeNode(
+                ["wwdg"],
+                [],
+                status=wwdg[0],
+                path="/soc/watchdog@40002c00",
+                aliases=wwdg[1],
+                matching_compat="st,stm32-window-watchdog",
+            ),
+            FakeNode(
+                ["iwdg"],
+                [],
+                status=iwdg[0],
+                aliases=iwdg[1],
+                matching_compat=_WDT_COMPAT,
+            ),
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
+        assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    assert [r.getMessage() for r in caplog.records] == warnings
 
 
 # ---------------------------------------------------------------------------
@@ -1212,7 +1621,7 @@ def test_load_edtlib_reports_a_broken_copy(
     zephyr_base = _bundled_zephyr_base(tmp_path)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(sys, "modules", {**sys.modules, "devicetree": None})
-    with pytest.raises(dts_lookup._DtsReadError, match="can't load edtlib from .*: "):
+    with pytest.raises(dts_lookup.DtsReadError, match="can't load edtlib from .*: "):
         dts_lookup._load_edtlib(zephyr_base)
 
 
@@ -1342,7 +1751,7 @@ def _board_folder(
     """The board folder the devicetree step names in build_info.yml."""
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     CORE.build_path = tmp_path / "build"
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: None)
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: None)
     build_info = _build_info()
     build_info.parent.mkdir(parents=True, exist_ok=True)
     build_info.write_text(
@@ -1407,7 +1816,7 @@ def test_get_i2c_controller_labels_returns_enabled_then_disabled(
         FakeNode(labels=["i2c0"], buses=["i2c"], status="disabled"),
         FakeNode(labels=["i2c1"], buses=["i2c"], status="okay"),
     ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_i2c_controller_labels("some_board") == ["i2c1", "i2c0"]
 
 
@@ -1419,7 +1828,7 @@ def test_get_spi_controller_labels_returns_enabled_then_disabled(
         FakeNode(labels=["spi0"], buses=["spi"], status="disabled"),
         FakeNode(labels=["spi1"], buses=["spi"], status="okay"),
     ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_spi_controller_labels("some_board") == ["spi1", "spi0"]
 
 
@@ -1431,7 +1840,7 @@ def test_get_uart_controller_labels_returns_disabled_when_none_enabled(
         FakeNode(labels=["uart0"], buses=["uart"], status="disabled"),
         FakeNode(labels=["uart1"], buses=["uart"], status="disabled"),
     ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_uart_controller_labels("some_board") == ["uart0", "uart1"]
 
 
@@ -1443,7 +1852,7 @@ def test_get_uart_controller_labels_compares_numbers_as_numbers(
         FakeNode(labels=["usart10"], buses=["uart"], status="okay"),
         FakeNode(labels=["usart2"], buses=["uart"], status="okay"),
     ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_uart_controller_labels("some_board") == ["usart2", "usart10"]
 
 
@@ -1452,7 +1861,7 @@ def test_has_pinctrl_configured_true_on_node_itself(
 ) -> None:
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [FakeNode(labels=["uart0"], pinctrls=[object()])]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert has_pinctrl_configured("some_board", "uart0") is True
 
 
@@ -1464,7 +1873,7 @@ def test_has_pinctrl_configured_true_on_ancestor(
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     sci2 = FakeNode(labels=["sci2"], pinctrls=[object()])
     uart2 = FakeNode(labels=["uart2"], parent=sci2)
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([sci2, uart2]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([sci2, uart2]))
     assert has_pinctrl_configured("some_board", "uart2") is True
 
 
@@ -1473,7 +1882,7 @@ def test_has_pinctrl_configured_false_when_absent(
 ) -> None:
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [FakeNode(labels=["uart0"])]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert has_pinctrl_configured("some_board", "uart0") is False
 
 
@@ -1482,7 +1891,7 @@ def test_has_pinctrl_configured_false_for_unknown_label(
 ) -> None:
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [FakeNode(labels=["uart0"], pinctrls=[object()])]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert has_pinctrl_configured("some_board", "uart9") is False
 
 
@@ -1492,7 +1901,7 @@ def test_dts_node_enabled_follows_status(
 ) -> None:
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [FakeNode(labels=["clk48"], status=status)]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert clock_enabled("some_board", "clk48") is expected
 
 
@@ -1501,7 +1910,7 @@ def test_dts_node_enabled_false_for_unknown_label(
 ) -> None:
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [FakeNode(labels=["usb"])]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert clock_enabled("some_board", "clk48") is False
 
 
@@ -1520,7 +1929,7 @@ def test_get_pinctrl_states_reads_real_conf_node_label_and_single_group(
     group1 = FakeNode(labels=[])
     spim2_default = FakeNode(labels=["spim2_default"], children={"group1": group1})
     spi2 = FakeNode(labels=["spi2"], pinctrls=[_FakePinCtrl([spim2_default])])
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([spi2]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([spi2]))
     assert get_pinctrl_states("some_board", "spi2") == [("spim2_default", ["group1"])]
 
 
@@ -1540,7 +1949,7 @@ def test_get_pinctrl_states_returns_every_pinctrl_n_state(
         labels=["i2c0"],
         pinctrls=[_FakePinCtrl([i2c0_default]), _FakePinCtrl([i2c0_sleep])],
     )
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([i2c0]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([i2c0]))
     assert get_pinctrl_states("some_board", "i2c0") == [
         ("i2c0_default", ["group1"]),
         ("i2c0_sleep", ["group1"]),
@@ -1557,7 +1966,7 @@ def test_get_pinctrl_states_reports_multiple_groups(
         children={"group1": FakeNode(labels=[]), "group2": FakeNode(labels=[])},
     )
     uart1 = FakeNode(labels=["uart1"], pinctrls=[_FakePinCtrl([uart1_default])])
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([uart1]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([uart1]))
     assert get_pinctrl_states("some_board", "uart1") == [
         ("uart1_default", ["group1", "group2"])
     ]
@@ -1570,14 +1979,14 @@ def test_get_pinctrl_states_true_on_ancestor(monkeypatch: pytest.MonkeyPatch) ->
     )
     sci2 = FakeNode(labels=["sci2"], pinctrls=[_FakePinCtrl([sci2_default])])
     uart2 = FakeNode(labels=["uart2"], parent=sci2)
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([sci2, uart2]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([sci2, uart2]))
     assert get_pinctrl_states("some_board", "uart2") == [("sci2_default", ["group1"])]
 
 
 def test_get_pinctrl_states_none_when_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [FakeNode(labels=["spi2"])]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_pinctrl_states("some_board", "spi2") is None
 
 
@@ -1587,7 +1996,7 @@ def test_get_pinctrl_states_none_for_unknown_label(
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     spim2_default = FakeNode(labels=["spim2_default"])
     spi2 = FakeNode(labels=["spi2"], pinctrls=[_FakePinCtrl([spim2_default])])
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([spi2]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([spi2]))
     assert get_pinctrl_states("some_board", "spi9") is None
 
 
@@ -1597,7 +2006,7 @@ def test_get_pinctrl_states_none_when_conf_node_has_no_label(
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     unlabeled = FakeNode(labels=[])
     spi2 = FakeNode(labels=["spi2"], pinctrls=[_FakePinCtrl([unlabeled])])
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([spi2]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([spi2]))
     assert get_pinctrl_states("some_board", "spi2") is None
 
 
@@ -1606,7 +2015,7 @@ def test_get_pinctrl_group_property_returns_real_values(
 ) -> None:
     group1 = FakeNode(labels=[], props={"pinmux": FakeProp([229328])})
     uart0_default = FakeNode(labels=["uart0_default"], children={"group1": group1})
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([uart0_default]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([uart0_default]))
     assert get_pinctrl_group_property(
         "some_board", "uart0_default", "group1", "pinmux"
     ) == [229328]
@@ -1616,7 +2025,7 @@ def test_get_pinctrl_group_property_none_for_unknown_group(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     uart0_default = FakeNode(labels=["uart0_default"], children={})
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([uart0_default]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([uart0_default]))
     assert (
         get_pinctrl_group_property("some_board", "uart0_default", "group1", "pinmux")
         is None
@@ -1628,7 +2037,7 @@ def test_get_pinctrl_group_property_none_for_unknown_property(
 ) -> None:
     group1 = FakeNode(labels=[], props={})
     uart0_default = FakeNode(labels=["uart0_default"], children={"group1": group1})
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([uart0_default]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([uart0_default]))
     assert (
         get_pinctrl_group_property("some_board", "uart0_default", "group1", "pinmux")
         is None
@@ -1639,97 +2048,11 @@ def test_get_pinctrl_group_property_none_for_unknown_label(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     uart0_default = FakeNode(labels=["uart0_default"])
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt([uart0_default]))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt([uart0_default]))
     assert (
         get_pinctrl_group_property("some_board", "uart1_default", "group1", "pinmux")
         is None
     )
-
-
-def test_get_watchdog_node_label_already_working(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # nRF52/ESP32 shape: board already aliases watchdog0 to an enabled node.
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    nodes = [FakeNode(labels=["wdt0"], aliases=["watchdog0"], status="okay")]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
-    assert get_watchdog_node_label("some_board") == ("wdt0", True)
-
-
-def test_get_watchdog_node_label_found_but_not_aliased(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # STM32/Renesas shape: a real watchdog-class node exists (found by binding
-    # path, not a hardcoded compat/family list) but isn't enabled or aliased.
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    nodes = [
-        FakeNode(
-            labels=["wdt"],
-            status="disabled",
-            binding_path="/zephyr/dts/bindings/watchdog/renesas,ra-wdt.yaml",
-        )
-    ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
-    assert get_watchdog_node_label("some_board") == ("wdt", False)
-
-
-def test_get_watchdog_node_label_ignores_disabled_alias_target(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # An alias pointing at a disabled node doesn't count as already-working, but it
-    # is still the board's choice.
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    nodes = [
-        FakeNode(
-            labels=["wdt"],
-            aliases=["watchdog0"],
-            status="disabled",
-            binding_path="/zephyr/dts/bindings/watchdog/renesas,ra-wdt.yaml",
-        )
-    ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
-    assert get_watchdog_node_label("some_board") == ("wdt", False)
-
-
-def test_get_watchdog_node_label_prefers_the_disabled_alias_target(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # XIAO nRF54L15 shape: watchdog0 names the disabled wdt31, wdt30 comes first
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    binding = "/zephyr/dts/bindings/watchdog/nordic,nrf-wdt.yaml"
-    nodes = [
-        FakeNode(labels=["wdt30"], status="disabled", binding_path=binding),
-        FakeNode(
-            labels=["wdt31"],
-            aliases=["watchdog0"],
-            status="disabled",
-            binding_path=binding,
-        ),
-    ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
-    assert get_watchdog_node_label("some_board") == ("wdt31", False)
-
-
-def test_get_watchdog_node_label_prefers_an_enabled_watchdog(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    binding = "/zephyr/dts/bindings/watchdog/st,stm32-watchdog.yaml"
-    nodes = [
-        FakeNode(labels=["wwdg"], status="disabled", binding_path=binding),
-        FakeNode(labels=["iwdg"], status="okay", binding_path=binding),
-    ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
-    assert get_watchdog_node_label("some_board") == ("iwdg", False)
-
-
-def test_get_watchdog_node_label_none_when_absent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    nodes = [FakeNode(labels=["uart0"], status="okay")]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
-    assert get_watchdog_node_label("some_board") == (None, False)
 
 
 def test_get_can_controller_labels_returns_disabled_nodes(
@@ -1739,7 +2062,7 @@ def test_get_can_controller_labels_returns_disabled_nodes(
     must still report it -- zephyr_can is what enables the node."""
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
     nodes = [FakeNode(labels=["fdcan1"], status="disabled", classes=["can"])]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_can_controller_labels("some_board") == ["fdcan1"]
 
 
@@ -1753,7 +2076,7 @@ def test_get_can_controller_labels_matches_the_can_class(
         FakeNode(labels=["fdcan2"], classes=["can"]),
         FakeNode(labels=["scan1"]),
     ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_can_controller_labels("some_board") == ["can1", "fdcan2"]
 
 
@@ -1765,7 +2088,7 @@ def test_get_board_partitions_matches_parent_fixed_partitions_compat(
         FakeNode(label="image-1", regs=[FakeReg(0x1E0000, 0x1C0000)], parent=parent),
         FakeNode(label="mcuboot", regs=[FakeReg(0x1000, 0xF000)], parent=parent),
     ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_board_partitions("some_board") == [
         ("mcuboot", 0x1000, 0xF000),
         ("image-1", 0x1E0000, 0x1C0000),
@@ -1784,7 +2107,7 @@ def test_get_board_partitions_matches_own_mapped_partition_compat(
             regs=[FakeReg(0x3A0000, 0x40000)],
         ),
     ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_board_partitions("some_board") == [("storage", 0x3A0000, 0x40000)]
 
 
@@ -1797,7 +2120,7 @@ def test_get_board_partitions_skips_nodes_without_label_or_regs(
         FakeNode(label="unlabeled-but-no-regs", regs=[], parent=parent),
         FakeNode(label="storage", regs=[FakeReg(0x10000, 0x1000)], parent=parent),
     ]
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert get_board_partitions("some_board") == [("storage", 0x10000, 0x1000)]
 
 
@@ -1976,7 +2299,7 @@ def test_get_nfct_pins_node_label(
     monkeypatch: pytest.MonkeyPatch, nodes: list[FakeNode], expected: str | None
 ) -> None:
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: FakeEdt(nodes))
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert dts_lookup.get_nfct_pins_node_label("some_board") == expected
 
 
@@ -2022,417 +2345,3 @@ def test_find_node_label_by_compat_can_skip_disabled_nodes(
         )
         == expected
     )
-
-
-# ---------------------------------------------------------------------------
-# The board table
-# ---------------------------------------------------------------------------
-
-_NCS: ZephyrManifest = ZephyrManifest(
-    framework_type="ncs",
-    source=NRF_CONNECT_SDK,
-    workspace_prefix="ncs",
-    default_version="3.4.0",
-    min_version=cv.Version(3, 4, 0),
-)
-_ROW: dict[str, object] = {
-    "name": "Nucleo",
-    "variant": "STM32C5",
-    "console": "usart2",
-    "uart": [
-        {"name": "lpuart1", "enabled": True},
-        {"name": "usart2", "enabled": True},
-    ],
-    "watchdog": [{"name": "iwdg", "enabled": True, "watchdog0": True}],
-    "rng": [{"name": "rng", "enabled": False}],
-}
-
-
-@pytest.fixture
-def board_table(
-    board_edt: Callable[..., FakeEdt],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> Callable[..., FakeEdt]:
-    """A platform with a table per framework type: both have BOARD's row, the
-    zephyr one also another variant's board and a board NCS lacks. The devicetree
-    answers differently."""
-
-    def _set(
-        manifest: ZephyrManifest = ZEPHYR_MAINLINE, version: str = "4.5.0"
-    ) -> FakeEdt:
-        console = _uart("usart1")
-        edt = board_edt(
-            [
-                console,
-                _uart("usart3"),
-                FakeNode(["wwdg"], [], binding_path=_WDT_BINDING),
-                _rng("rng2"),
-            ],
-            _console(console),
-        )
-        variant = ZephyrVariant(
-            name="STM32C5",
-            manifest=ZEPHYR_MAINLINE,
-            alt_manifests=(_NCS,),
-            toolchain=TOOLCHAIN,
-            rng_compat="st,stm32-rng",
-        )
-        monkeypatch.setattr(zephyr, "zephyr_variant", lambda: variant)
-        monkeypatch.setattr(zephyr, "zephyr_manifest", lambda: manifest)
-        tables = {
-            "zephyr": (
-                "4.5.0",
-                {
-                    BOARD: _ROW,
-                    "nucleo_c071rb": {**_ROW, "variant": "STM32C0"},
-                    "zephyr_only": _ROW,
-                },
-            ),
-            "ncs": ("3.4.0", {BOARD: _ROW}),
-        }
-        for framework_type, (table_version, boards) in tables.items():
-            name = f"esphome.components.stm32.{framework_type}_boards"
-            module = ModuleType(name)
-            module.VERSION = table_version
-            module.BOARDS = boards
-            monkeypatch.setitem(sys.modules, name, module)
-        # For the board YAML board_row() reads; there is none
-        CORE.build_path = tmp_path
-        # A stock board: nothing that changes its devicetree
-        CORE.data[KEY_ZEPHYR].update(
-            {
-                KEY_BOARD_ROOT: None,
-                KEY_SHIELDS: [],
-                KEY_SNIPPETS: [],
-                KEY_APP_OVERLAY: None,
-                "sdk_source": None,
-                KEY_MODULE_OVERRIDES: {},
-            }
-        )
-        CORE.data[KEY_CORE] = {
-            KEY_FRAMEWORK_VERSION: cv.Version.parse(version),
-            KEY_TARGET_PLATFORM: "stm32",
-        }
-        return edt
-
-    return _set
-
-
-def _lookups(board: str) -> tuple[object, ...]:
-    return (
-        get_rng_node_label(board, "st,stm32-rng"),
-        get_watchdog_node_label(board),
-        [resolve_uart_node_label(board, f"UART{i}") for i in range(2)],
-    )
-
-
-@pytest.mark.parametrize(
-    ("manifest", "version"), [(ZEPHYR_MAINLINE, "4.5.0"), (_NCS, "3.4.0")]
-)
-def test_lookups_read_the_board_table(
-    board_table: Callable[..., FakeEdt],
-    monkeypatch: pytest.MonkeyPatch,
-    manifest: ZephyrManifest,
-    version: str,
-) -> None:
-    board_table(manifest, version)
-
-    def no_devicetree(board: str) -> None:
-        raise AssertionError(f"read the devicetree of {board}")
-
-    monkeypatch.setattr(dts_lookup, "get_edt", no_devicetree)
-    assert _lookups(BOARD) == ("rng", ("iwdg", True), ["usart2", "lpuart1"])
-
-
-def test_a_lookup_missing_from_the_board_table_reads_the_devicetree(
-    board_table: Callable[..., FakeEdt],
-) -> None:
-    edt = board_table()
-    # Another compatible's RNG, which the generator never looked up
-    assert get_rng_node_label(BOARD, "st,stm32-rng-noirq") is None
-    assert edt.scans == 1
-
-
-@pytest.mark.parametrize(
-    ("board", "manifest", "version"),
-    [
-        # Not in the table
-        ("nucleo_c5a3zg", ZEPHYR_MAINLINE, "4.5.0"),
-        # Another variant's board
-        ("nucleo_c071rb", ZEPHYR_MAINLINE, "4.5.0"),
-        # Each table was made at its VERSION
-        (BOARD, ZEPHYR_MAINLINE, "4.6.0"),
-        (BOARD, _NCS, "3.5.0"),
-        # Not in the table of the build's framework type
-        ("zephyr_only", _NCS, "3.4.0"),
-    ],
-)
-def test_lookups_read_the_devicetree_without_a_table_row(
-    board_table: Callable[..., FakeEdt],
-    board: str,
-    manifest: ZephyrManifest,
-    version: str,
-) -> None:
-    board_table(manifest, version)
-    assert _lookups(board) == ("rng2", ("wwdg", False), ["usart1", "usart3"])
-
-
-def test_lookups_read_the_devicetree_without_a_table_for_the_platform(
-    board_table: Callable[..., FakeEdt],
-) -> None:
-    board_table()
-    CORE.data[KEY_CORE][KEY_TARGET_PLATFORM] = "nxp"
-    assert _lookups(BOARD) == ("rng2", ("wwdg", False), ["usart1", "usart3"])
-
-
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [
-        (KEY_BOARD_ROOT, Path("/boards")),
-        (KEY_SHIELDS, ["a_shield"]),
-        (KEY_SNIPPETS, ["a_snippet"]),
-        (KEY_APP_OVERLAY, "/ { };"),
-        # A fork or another module may change the board at the same version
-        ("sdk_source", {"type": "local", "path": "/zephyr"}),
-        (KEY_MODULE_OVERRIDES, {"hal_stm32": "v1.0.0"}),
-    ],
-)
-def test_lookups_read_the_devicetree_of_a_changed_board(
-    board_table: Callable[..., FakeEdt], key: str, value: object
-) -> None:
-    """board_source:, shields:, snippets:, an app overlay, framework: source: and
-    framework: modules: can change what the stock board's table says."""
-    board_table()
-    CORE.data[KEY_ZEPHYR][key] = value
-    assert _lookups(BOARD) == ("rng2", ("wwdg", False), ["usart1", "usart3"])
-
-
-def _round_trip_devicetree() -> FakeEdt:
-    """A devicetree with a node for every key of the board table."""
-    pinctrl_node = FakeNode(["pinctrl"])
-    group = FakeNode(props={"pinmux": FakeProp([7, 9])})
-    uart0_default = FakeNode(["uart0_default"], children={"group1": group})
-    uart0_sleep = FakeNode(["uart0_sleep"], children={"group1": group})
-    sci0 = FakeNode(
-        ["sci0"],
-        pinctrls=[
-            _FakePinCtrl([uart0_default], "default"),
-            _FakePinCtrl([uart0_sleep], "sleep"),
-        ],
-    )
-    adc_group = FakeNode(
-        props={"pinmux": FakeProp([1]), "silabs,analog-bus": FakeProp([0x80005100])}
-    )
-    adc0_default = FakeNode(["adc0_default"], children={"group0": adc_group})
-    console = FakeNode(["uart0"], ["uart"], parent=sci0)
-    entropy = FakeNode(["trng"], compats=["st,stm32-rng"], status="disabled")
-    parent = FakeNode(compats=["fixed-partitions"])
-    nodes = [
-        pinctrl_node,
-        uart0_default,
-        uart0_sleep,
-        sci0,
-        adc0_default,
-        console,
-        FakeNode(["uart1"], ["uart"], "disabled"),
-        # A state of one node per pin, such as m5stack_core2's UART
-        FakeNode(
-            ["spi1"],
-            ["spi"],
-            pinctrls=[_FakePinCtrl([uart0_default, uart0_sleep], "default")],
-        ),
-        FakeNode(["i2c1"], ["i2c"], "disabled"),
-        FakeNode(["can1"], classes=["can"]),
-        FakeNode(["iwdg"], aliases=["watchdog0"], status="disabled"),
-        FakeNode(["wwdg"], binding_path=_WDT_BINDING),
-        FakeNode(["gpioa"], props={"gpio-controller": FakeProp(True)}),
-        FakeNode(
-            ["gpiob"],
-            props={"gpio-controller": FakeProp(True), "ngpios": FakeProp(6)},
-        ),
-        FakeNode(["clk48"], binding_path="/zephyr/dts/bindings/clock/fixed-clock.yaml"),
-        FakeNode(["nfct"], compats=["nordic,nrf-nfct"]),
-        FakeNode(["uicr"], compats=["nordic,nrf-uicr"]),
-        FakeNode(["rtt0"], compats=["segger,rtt-uart"], status="disabled"),
-        FakeNode(["cdc_acm_uart0"], compats=["zephyr,cdc-acm-uart"]),
-        entropy,
-        FakeNode(["adc0"], pinctrls=[_FakePinCtrl([adc0_default], "default")]),
-        FakeNode(compats=["zephyr,power-state"]),
-        FakeNode(name="performance-states"),
-        FakeNode(compats=["nordic,nrf-radio"]),
-        FakeNode(label="mcuboot", regs=[FakeReg(0x0, 0x10000)], parent=parent),
-    ]
-    return FakeEdt(nodes, {"zephyr,console": console, "zephyr,entropy": entropy})
-
-
-def _every_lookup_with_labels(board: str) -> dict[str, object]:
-    # Each lookup with the labels its callers ask about
-    asked = {
-        "has_pinctrl": (has_pinctrl_configured, ["uart0", "uart1", "spi1", "adc0"]),
-        "states": (get_pinctrl_states, ["uart0", "uart1", "spi1", "adc0"]),
-        "state_names": (
-            dts_lookup.get_pinctrl_state_names,
-            ["uart0", "uart1", "spi1", "adc0"],
-        ),
-        "gpio": (dts_lookup.get_gpio_port_size, ["gpioa", "gpiob", "gpioc"]),
-        "clock": (clock_enabled, ["clk48", "clk_hse"]),
-        "rtt": (dts_lookup.rtt_node_exists, ["rtt0", "rtt1"]),
-    }
-    return {
-        "rng": get_rng_node_label(board, "st,stm32-rng"),
-        "watchdog": get_watchdog_node_label(board),
-        "console": get_console_uart_label(board),
-        "uart_map": dts_lookup.uart_node_label_map(board),
-        "spi": get_spi_controller_labels(board),
-        "i2c": dts_lookup.get_i2c_controller_labels(board),
-        "can": get_can_controller_labels(board),
-        "cdc_acm": dts_lookup.get_existing_cdc_acm_uart_label(board),
-        "nfct": dts_lookup.get_nfct_pins_node_label(board),
-        "pm_states": dts_lookup.board_has_pm_states(board),
-        "cpu_freq_pstates": dts_lookup.board_has_cpu_freq_pstates(board),
-        "supported": get_board_yaml_supported(board),
-        "features": dts_lookup.get_board_features(board),
-        "partitions": get_board_partitions(board),
-        "adc0": dts_lookup.get_silabs_adc0_analog_buses(board),
-        **{
-            f"{name} {label}": lookup(board, label)
-            for name, (lookup, labels) in asked.items()
-            for label in labels
-        },
-        **{
-            f"group {node}": get_pinctrl_group_property(board, node, "group1", "pinmux")
-            for node in ("uart0_default", "uart0_sleep", "uart9_default")
-        },
-    }
-
-
-def test_board_row_answers_every_lookup_on_a_full_devicetree(
-    board_edt: Callable[..., FakeEdt], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    board_edt(_round_trip_devicetree().nodes, _round_trip_devicetree().chosen_nodes)
-    variant = ZephyrVariant(
-        name="STM32C5",
-        manifest=ZEPHYR_MAINLINE,
-        toolchain=TOOLCHAIN,
-        rng_compat="st,stm32-rng",
-        family_module=SimpleNamespace(PROPERTY_NAME="pinmux"),
-        swap_methods=frozenset({"move"}),
-    )
-    monkeypatch.setattr(zephyr, "zephyr_variant", lambda: variant)
-    monkeypatch.setattr(
-        dts_lookup, "_lookup_board_yaml_supported", lambda board: ["uart"]
-    )
-    monkeypatch.setattr(dts_lookup, "_board_table_row", lambda board: None)
-    from_devicetree = _every_lookup_with_labels(BOARD)
-    row = dts_lookup.board_row(BOARD, variant)
-
-    def no_devicetree(board: str) -> None:
-        raise AssertionError(f"read the devicetree of {board}")
-
-    CORE.data[KEY_ZEPHYR] = {}
-    monkeypatch.setattr(dts_lookup, "get_edt", no_devicetree)
-    monkeypatch.setattr(dts_lookup, "_board_table_row", lambda board: row)
-    assert _every_lookup_with_labels(BOARD) == from_devicetree
-    # Every key of the shape has something to say here
-    assert set(row) == {
-        "console", "entropy", "uart", "spi", "i2c", "can", "watchdog", "gpio",
-        "nfct", "rng", "clocks", "uicr", "rtt", "cdc_acm", "pinctrl",
-        "pinctrl_states", "adc0_analog_bus", "pm_states", "cpu_freq_pstates",
-        "supported", "features", "partitions",
-    }  # fmt: skip
-
-
-def _every_lookup(board: str) -> tuple[object, ...]:
-    return (
-        get_rng_node_label(board, "st,stm32-rng"),
-        get_watchdog_node_label(board),
-        get_console_uart_label(board),
-        dts_lookup.get_uart_controller_labels(board),
-        dts_lookup.uart_node_label_map(board),
-    )
-
-
-@pytest.mark.parametrize(
-    ("nodes", "chosen"),
-    [
-        # A disabled watchdog0 node, an RNG the entropy chosen names
-        (
-            [
-                _uart("usart1"),
-                _uart("lpuart1", "disabled"),
-                FakeNode(["iwdg"], [], "disabled", aliases=["watchdog0"]),
-                FakeNode(["wwdg"], [], binding_path=_WDT_BINDING),
-                _rng("rng"),
-            ],
-            {"zephyr,entropy": "rng", "zephyr,console": "lpuart1"},
-        ),
-        # No alias: the first enabled watchdog; the first RNG node
-        (
-            [
-                _uart("usart1"),
-                FakeNode(["wwdg"], [], "disabled", binding_path=_WDT_BINDING),
-                FakeNode(["iwdg"], [], binding_path=_WDT_BINDING),
-                _rng("rng2", "disabled"),
-                _rng("rng1"),
-            ],
-            {},
-        ),
-        # Nothing to say
-        ([], {}),
-    ],
-)
-def test_board_row_answers_every_lookup_as_the_devicetree_does(
-    board_table: Callable[..., FakeEdt],
-    monkeypatch: pytest.MonkeyPatch,
-    nodes: list[FakeNode],
-    chosen: dict[str, str],
-) -> None:
-    board_table()
-    by_label = {node.labels[0]: node for node in nodes}
-    edt = FakeEdt(nodes, {name: by_label[label] for name, label in chosen.items()})
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
-    variant = zephyr.zephyr_variant()
-    table = sys.modules["esphome.components.stm32.zephyr_boards"]
-    monkeypatch.setattr(table, "BOARDS", {})
-    from_devicetree = _every_lookup(BOARD)
-    row = {"name": "B", "variant": "STM32C5"} | dts_lookup.board_row(BOARD, variant)
-
-    def no_devicetree(board: str) -> None:
-        raise AssertionError(f"read the devicetree of {board}")
-
-    CORE.data[KEY_ZEPHYR][KEY_BOARD_LOOKUP_CACHE] = {}
-    monkeypatch.setattr(dts_lookup, "get_edt", no_devicetree)
-    monkeypatch.setattr(table, "BOARDS", {BOARD: row})
-    assert _every_lookup(BOARD) == from_devicetree
-
-
-def test_board_row_rejects_a_pinctrl_state_it_cannot_name(
-    board_edt: Callable[..., FakeEdt],
-) -> None:
-    state = FakeNode(["spi1_default"])
-    board_edt([state, FakeNode(["spi1"], pinctrls=[_FakePinCtrl([state])])])
-    variant = ZephyrVariant(
-        name="ESP32C3",
-        manifest=ZEPHYR_MAINLINE,
-        toolchain=TOOLCHAIN,
-        rng_compat=None,
-        family_module=SimpleNamespace(PROPERTY_NAME="pinmux"),
-    )
-    with pytest.raises(EsphomeError, match="pinctrl-0 of .* needs a name"):
-        dts_lookup.board_row(BOARD, variant)
-
-
-def test_board_row_rejects_a_watchdog0_alias_without_a_label(
-    board_edt: Callable[..., FakeEdt],
-) -> None:
-    node = FakeNode([], [], aliases=["watchdog0"], path="/soc/watchdog@0")
-    board_edt([node])
-    variant = ZephyrVariant(
-        name="STM32C5",
-        manifest=ZEPHYR_MAINLINE,
-        toolchain=TOOLCHAIN,
-        rng_compat="st,stm32-rng",
-    )
-    with pytest.raises(EsphomeError, match="watchdog0 alias names /soc/watchdog@0"):
-        dts_lookup.board_row(BOARD, variant)

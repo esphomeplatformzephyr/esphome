@@ -40,7 +40,9 @@ def test_enables_the_socs_rng(rng: MagicMock) -> None:
 
     rng.assert_called_once_with(BOARD, "st,stm32-rng")
     assert _generators() == {"CONFIG_ENTROPY_GENERATOR"}
-    assert _overlay() == '&rng { status = "okay"; };'
+    assert _overlay() == (
+        '&rng { status = "okay"; };\n/ { chosen { zephyr,entropy = &rng; }; };'
+    )
 
 
 @pytest.mark.parametrize("compat", ["st,stm32-rng", None])

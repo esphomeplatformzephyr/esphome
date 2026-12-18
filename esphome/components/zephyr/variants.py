@@ -243,7 +243,7 @@ class ZephyrVariant:
     soc: str | None = None
     qualifier: str | None = None
     # Zephyr's SoC series of a variant without `soc`, from its soc.yml, e.g.
-    # "stm32c5x"; the board table generator finds the variant's boards by it
+    # "stm32c5x"; the board file generator finds the variant's boards by it
     soc_series: str | None = None
     # MCUboot upgrade modes this variant's upstream port actually supports -- checked
     # against ota: platform: esphome's swap_method:. Empty = no real MCUboot/OTA rollback
@@ -608,7 +608,7 @@ ZEPHYR_MAINLINE: ZephyrManifest = ZephyrManifest(
         ),
     ),
     workspace_prefix="zephyr",
-    default_version="4.5.0",
+    default_version="4.5.1",
     min_version=cv.Version(4, 5, 0),
 )
 

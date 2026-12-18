@@ -105,13 +105,15 @@ def empty_zephyr_data(
 
 
 def use_empty_devicetree(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give every board a devicetree that reads fine but has no nodes, and no board
-    table row."""
+    """Give every board a devicetree that reads fine but has no nodes."""
     edt = SimpleNamespace(
-        nodes=[], chosen_nodes={}, label2node={}, chosen_node=lambda name: None
+        nodes=[],
+        chosen_nodes={},
+        label2node={},
+        compat2nodes={},
+        chosen_node=lambda name: None,
     )
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
-    monkeypatch.setattr(dts_lookup, "_board_table_row", lambda board: None)
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
 
 
 class FakeReg:
@@ -138,6 +140,7 @@ class FakeNode:
         aliases: list[str] | None = None,
         binding_path: str | None = None,
         *,
+        matching_compat: str | None = None,
         classes: list[str] | None = None,
         label: str | None = None,
         regs: list[FakeReg] | None = None,
@@ -152,6 +155,7 @@ class FakeNode:
         self.status = status
         self.path = path
         self.compats = compats or []
+        self.matching_compat = matching_compat or next(iter(self.compats), None)
         self.aliases = aliases or []
         self.binding_path = binding_path
         self.classes = classes or []
@@ -175,6 +179,10 @@ class FakeEdt:
         self._nodes = nodes
         self.chosen_nodes = chosen_nodes or {}
         self.label2node = {label: node for node in nodes for label in node.labels}
+        self.compat2nodes: dict[str, list[FakeNode]] = {}
+        for node in nodes:
+            for compat in node.compats:
+                self.compat2nodes.setdefault(compat, []).append(node)
         self.scans = 0
 
     @property

@@ -179,7 +179,7 @@ def _gpio_node(label: str, ngpios: int | None) -> SimpleNamespace:
 def test_get_gpio_port_size(monkeypatch: pytest.MonkeyPatch) -> None:
     CORE.data[KEY_ZEPHYR] = {}
     edt = _fake_edt(_gpio_node("gpio0", None), _gpio_node("gpio1", 8))
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
     assert dts_lookup.get_gpio_port_size("b", "gpio0") == 32  # binding default
     assert dts_lookup.get_gpio_port_size("b", "gpio1") == 8
     assert dts_lookup.get_gpio_port_size("b", "gpio2") == 0

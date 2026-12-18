@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from esphome.components.zephyr import mcuboot
-from esphome.components.zephyr.dts_lookup import _DtsReadError
+from esphome.components.zephyr.dts_lookup import DtsReadError
 from esphome.components.zephyr.mcuboot import (
     _mcuboot_swap_limit,
     _read_slot_layout,
@@ -213,7 +213,7 @@ def test_read_slot_layout(tmp_path: Path, scratch: bool) -> None:
 @pytest.mark.parametrize(
     ("edt", "edtlib", "message"),
     [
-        (_edt(FLASH_PROPS), _DtsReadError("can't load edtlib"), "can't load edtlib"),
+        (_edt(FLASH_PROPS), DtsReadError("can't load edtlib"), "can't load edtlib"),
         (b"not a pickle", object(), "edt.pickle"),
         (_Edt({}), object(), "no slot0/slot1 partition"),
         (_edt({"erase-block-size": 4096}), object(), "has no erase-block-size"),

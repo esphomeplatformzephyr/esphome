@@ -1,24 +1,20 @@
-"""Tests for the generator of the Zephyr board tables."""
+"""Tests for the generator of the Zephyr board files."""
 
-import dataclasses
+from collections.abc import Callable
 from importlib import import_module
+import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
+import zipfile
 
 import pytest
 
-from esphome.components.stm32.zephyr_variants import stm32c5
-from esphome.components.zephyr import (
-    dts_lookup,
-    generate_boards,
-    zephyr_framework_schema,
-    zephyr_framework_type,
-    zephyr_variant_name,
-)
-from esphome.components.zephyr.generate_boards import BoardTable
+from esphome.components.zephyr import dts_lookup, generate_boards
+from esphome.components.zephyr.generate_boards import Board, BoardFiles
 from esphome.components.zephyr.variants import (
     NRF_CONNECT_SDK,
     ZEPHYR_MAINLINE,
@@ -26,18 +22,8 @@ from esphome.components.zephyr.variants import (
     ZephyrVariant,
 )
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_BOARD,
-    CONF_FRAMEWORK,
-    CONF_TYPE,
-    KEY_CORE,
-    KEY_TARGET_PLATFORM,
-)
+from esphome.const import KEY_CORE, KEY_TARGET_PLATFORM
 from esphome.core import CORE, EsphomeError
-from tests.unit_tests.components.zephyr.zephyr_state import FakeEdt, FakeNode
-
-# The fake board listings hold C5 boards only
-_C5_ONLY = {stm32c5.VARIANT.name: stm32c5}
 
 # Stand-ins for Zephyr's scripts and west; the "nrf" module adds a board and SoC of
 # its own, as NCS does
@@ -59,8 +45,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-def _board(name, full_name, *qualifiers):
-    return SimpleNamespace(name=name, full_name=full_name, qualifiers=list(qualifiers))
+def _board(name, full_name, *qualifiers, arch="arm"):
+    folder = Path(__file__).parent / name
+    folder.mkdir()
+    (folder / f"{name}.yaml").write_text(f"identifier: {name}\\narch: {arch}\\n")
+    return SimpleNamespace(
+        name=name, full_name=full_name, qualifiers=list(qualifiers), dir=folder
+    )
 
 
 def board_v2_qualifiers(board):
@@ -71,6 +62,7 @@ def find_v2_boards(args):
     boards = [
         _board("nucleo_c5a3zg", "Nucleo C5A3ZG", "stm32c5a3xx"),
         _board("nrf5340dk", "nRF5340 DK", "nrf5340/cpuapp", "nrf5340/cpunet"),
+        _board("nrf5340bsim", "nRF5340 simulated", "nrf5340/cpuapp", arch="posix"),
     ]
     if any(Path(root).name == "nrf" for root in args.board_roots):
         boards.append(_board("nrf54lv10dk", "nRF54LV10 DK", "nrf54lv10a/cpuapp"))
@@ -114,7 +106,8 @@ def test_list_boards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         generate_boards, "get_build_paths", lambda *_: (Path(sys.executable), tmp_path)
     )
 
-    # The nrf module's board is found through its own board and SoC roots
+    # The nrf module's board is found through its own board and SoC roots; the
+    # simulated one is left out
     assert generate_boards._list_boards() == {
         "nucleo_c5a3zg": {
             "full_name": "Nucleo C5A3ZG",
@@ -136,12 +129,13 @@ def _info(full_name: str, targets: dict[str, str]) -> dict[str, Any]:
 
 
 _BOARDS = {
-    "nucleo_c5a3zg": _info("Nucleo C5A3ZG", {"stm32c5a3xx": "stm32c5x"}),
-    "nucleo_f401re": _info("Nucleo F401RE", {"stm32f401xe": "stm32f4x"}),
+    "one": _info("One", {"stm32c5a3xx": "stm32c5x"}),
+    "cluster": _info("Cluster", {"stm32c5a3xx/m33": "stm32c5x"}),
     "dual": _info(
         "Dual", {"stm32c5a3xx/m33": "stm32c5x", "stm32c5a3xx/m33/ns": "stm32c5x"}
     ),
     "mixed": _info("Mixed", {"stm32c562xx": "stm32c5x", "stm32f401xe": "stm32f4x"}),
+    "other": _info("Other", {"stm32f401xe": "stm32f4x"}),
     "nrf5340dk": _info(
         "nRF5340 DK", {"nrf5340/cpuapp": "nrf53", "nrf5340/cpunet": "nrf53"}
     ),
@@ -161,26 +155,51 @@ _BOARDS = {
 }
 
 
-def _variant(**kw: str) -> ZephyrVariant:
+def _variant(
+    name: str = "X",
+    soc_series: str | None = "stm32c5x",
+    soc: str | None = None,
+    qualifier: str | None = None,
+    alt_manifests: tuple[ZephyrManifest, ...] = (),
+) -> ZephyrVariant:
     return ZephyrVariant(
-        name="X", manifest=ZEPHYR_MAINLINE, toolchain="tc", rng_compat="r", **kw
+        name=name,
+        manifest=ZEPHYR_MAINLINE,
+        alt_manifests=alt_manifests,
+        toolchain="tc",
+        rng_compat="r",
+        soc=soc,
+        qualifier=qualifier,
+        soc_series=soc_series,
     )
+
+
+def test_list_boards_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The folder has no Zephyr scripts."""
+    monkeypatch.setattr(generate_boards, "build_workspace", lambda: ("m", "v4.5.0"))
+    monkeypatch.setattr(
+        generate_boards, "get_build_paths", lambda *_: (Path(sys.executable), tmp_path)
+    )
+    with pytest.raises(EsphomeError, match="Listing the boards of .*list_boards"):
+        generate_boards._list_boards()
+
+
+def test_variant_targets() -> None:
+    """Only the variant's series; the bare board only where Zephyr accepts it."""
+    targets = generate_boards._variant_targets(_variant(), _BOARDS)
+    assert list(targets.items()) == [
+        ("cluster/stm32c5a3xx/m33", "Cluster"),
+        ("dual/stm32c5a3xx/m33", "Dual (stm32c5a3xx/m33)"),
+        ("dual/stm32c5a3xx/m33/ns", "Dual (stm32c5a3xx/m33/ns)"),
+        ("mixed/stm32c562xx", "Mixed (stm32c562xx)"),
+        ("one", "One"),
+    ]
 
 
 @pytest.mark.parametrize(
     ("variant", "expected"),
     [
-        # A series: the bare board for its only target, else each target
-        (
-            _variant(soc_series="stm32c5x"),
-            {
-                "nucleo_c5a3zg": "Nucleo C5A3ZG",
-                "dual/stm32c5a3xx/m33": "Dual (stm32c5a3xx/m33)",
-                "dual/stm32c5a3xx/m33/ns": "Dual (stm32c5a3xx/m33/ns)",
-                "mixed/stm32c562xx": "Mixed (stm32c562xx)",
-            },
-        ),
-        # A SoC: named as qualify_board() names the board, even with one target
+        # Named as qualify_board() names the board, even with one target
         (
             _variant(soc="nrf5340", qualifier="cpuapp"),
             {"nrf5340dk/nrf5340/cpuapp": "nRF5340 DK"},
@@ -189,10 +208,7 @@ def _variant(**kw: str) -> ZephyrVariant:
             _variant(soc="nrf54l15", qualifier="cpuapp"),
             {"nrf54l15dk/nrf54l15/cpuapp": "nRF54L15 DK"},
         ),
-        (
-            _variant(soc="esp32c3"),
-            {"esp32c3_devkitm/esp32c3": "ESP32-C3 DevKitM"},
-        ),
+        (_variant(soc="esp32c3"), {"esp32c3_devkitm/esp32c3": "ESP32-C3 DevKitM"}),
         # A board's variants under the SoC target, each a target of its own
         (
             _variant(soc="rp2040"),
@@ -205,339 +221,435 @@ def _variant(**kw: str) -> ZephyrVariant:
         ),
     ],
 )
-def test_variant_targets(variant: ZephyrVariant, expected: dict[str, str]) -> None:
+def test_variant_targets_of_a_soc(
+    variant: ZephyrVariant, expected: dict[str, str]
+) -> None:
     assert generate_boards._variant_targets(variant, _BOARDS) == expected
 
 
 def test_variant_targets_without_soc_or_series() -> None:
     with pytest.raises(EsphomeError, match="neither soc nor soc_series"):
-        generate_boards._variant_targets(_variant(), _BOARDS)
+        generate_boards._variant_targets(_variant(soc_series=None), _BOARDS)
 
 
-_NCS = ZephyrManifest(
-    framework_type="ncs",
-    source=NRF_CONNECT_SDK,
-    workspace_prefix="ncs",
-    default_version="3.4.0",
-    min_version=cv.Version(3, 4, 0),
-)
+_GEN_EDT_CALL = [
+    "COMMAND",
+    # One argument that is a CMake list, as dts.cmake passes it
+    (
+        "/py;/ws/zephyr/scripts/dts/gen_edt.py;--dts;/b/zephyr.dts.pre;--dtc-flags;"
+        "'-Wno-simple_bus_reg';--bindings-dirs;/ws/a;/ws/b;--dts-out;/b/zephyr.dts.new;"
+        "--edt-pickle-out;/b/edt.pickle.new;--edtlib-Werror"
+    ),
+    "WORKING_DIRECTORY",
+    "/b",
+]
 
 
-def test_board_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[Any] = []
+def _write_trace(path: Path, *calls: tuple[str, list[str]]) -> None:
+    lines = [json.dumps({"version": {"major": 1}})]
+    lines += [json.dumps({"cmd": cmd, "args": args}) for cmd, args in calls]
+    path.write_text("\n".join(lines), encoding="utf-8")
 
-    def install() -> None:
-        # The variant and manifest are set before the workspace is installed
-        calls.append(
-            (
-                zephyr_variant_name(),
-                zephyr_framework_type(),
-                str(CORE.framework_version),
-            )
-        )
 
-    def list_boards() -> dict[str, Any]:
-        boards = {
-            "xiao_stm32c5": _info("XIAO STM32C5", {"stm32c5a3xx": "stm32c5x"}),
-            "nucleo_c5a3zg": _info("Nucleo C5A3ZG", {"stm32c5a3xx": "stm32c5x"}),
-            "nucleo_f401re": _info("Nucleo F401RE", {"stm32f401xe": "stm32f4x"}),
-        }
-        if zephyr_framework_type() == "ncs":
-            boards["ncs_only"] = _info("NCS Only", {"stm32c5a3xx": "stm32c5x"})
-        return boards
-
-    console = FakeNode(["lpuart1"], ["uart"])
-    edt = FakeEdt(
-        [
-            FakeNode(["usart1"], ["uart"]),
-            console,
-            FakeNode(["iwdg"], aliases=["watchdog0"]),
-            FakeNode(["rng"], status="disabled", compats=["st,stm32-rng"]),
-            FakeNode(["spi1"], ["spi"]),
-            FakeNode(["i2c1"], ["i2c"]),
-            FakeNode(["fdcan1"], classes=["can"]),
-        ],
-        {"zephyr,console": console},
+def test_gen_edt_args(tmp_path: Path) -> None:
+    """The run's own files are left out; everything else stays as Zephyr passed it."""
+    trace = tmp_path / "trace.json"
+    _write_trace(
+        trace,
+        ("message", ["gen_edt.py"]),
+        ("execute_process", ["COMMAND", "/py;/ws/gen_defines.py"]),
+        ("execute_process", _GEN_EDT_CALL),
     )
-    # The zephyr table being regenerated, whose row must not answer; the ncs table
-    # doesn't exist yet
-    zephyr_table = ModuleType("esphome.components.stm32.zephyr_boards")
-    zephyr_table.BOARDS = {
-        "xiao_stm32c5": {
-            "variant": "STM32C5",
-            "watchdog": [{"name": "wwdg", "enabled": True, "watchdog0": True}],
-        }
+    assert generate_boards._gen_edt_args(trace) == [
+        "--dtc-flags",
+        "'-Wno-simple_bus_reg'",
+        "--bindings-dirs",
+        "/ws/a",
+        "/ws/b",
+        "--edtlib-Werror",
+    ]
+
+
+def test_gen_edt_args_without_a_run(tmp_path: Path) -> None:
+    trace = tmp_path / "trace.json"
+    _write_trace(trace, ("message", ["gen_edt.py"]))
+    with pytest.raises(EsphomeError, match="has no run of gen_edt.py"):
+        generate_boards._gen_edt_args(trace)
+
+
+def _node(*labels: str, **changes: Any) -> SimpleNamespace:
+    values: dict[str, Any] = {
+        "path": f"/soc/{labels[0] if labels else 'node'}",
+        "labels": list(labels),
+        "aliases": [],
+        "status": "okay",
+        "compats": [],
+        "matching_compat": None,
+        "binding_path": None,
+        "buses": [],
+        "on_buses": [],
+        "bus_node": None,
+        "props": {},
+        "regs": [],
+        "ranges": [],
+        "interrupts": [],
+        "pinctrls": [],
+        "dep_ordinal": 0,
     }
-    monkeypatch.setitem(sys.modules, zephyr_table.__name__, zephyr_table)
-    monkeypatch.setattr(
-        stm32c5, "VARIANT", dataclasses.replace(stm32c5.VARIANT, alt_manifests=(_NCS,))
+    return SimpleNamespace(**(values | changes))
+
+
+def _edt(*nodes: SimpleNamespace, **changes: Any) -> SimpleNamespace:
+    values = {"dts_path": "a", "dts_source": "/ { };", "chosen_nodes": {}}
+    return SimpleNamespace(nodes=list(nodes), **(values | changes))
+
+
+def _prop(val: Any, type_: str = "int") -> SimpleNamespace:
+    return SimpleNamespace(val=val, type=type_)
+
+
+def test_facts_ignore_where_the_devicetree_was() -> None:
+    assert generate_boards._facts(_edt(_node("a"))) == generate_boards._facts(
+        _edt(_node("a"), dts_path="b")
     )
-    monkeypatch.setattr(generate_boards, "install_workspace_and_toolchain", install)
-    monkeypatch.setattr(generate_boards, "_list_boards", list_boards)
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
-
-    tables = generate_boards.board_tables("stm32", _C5_ONLY, tmp_path)
-
-    # Each manifest at its default version
-    assert calls == [("STM32C5", "zephyr", "4.5.0"), ("STM32C5", "ncs", "3.4.0")]
-    assert sys.modules[zephyr_table.__name__] is zephyr_table
-    assert "esphome.components.stm32.ncs_boards" not in sys.modules
-    assert tables["zephyr"].version == "4.5.0"
-    assert tables["ncs"].version == "3.4.0"
-    # Sorted by board
-    assert list(tables["zephyr"].boards) == ["nucleo_c5a3zg", "xiao_stm32c5"]
-    assert list(tables["ncs"].boards) == ["ncs_only", "nucleo_c5a3zg", "xiao_stm32c5"]
-    assert tables["zephyr"].boards["xiao_stm32c5"] == {
-        "name": "XIAO STM32C5",
-        "variant": "STM32C5",
-        "console": "lpuart1",
-        "uart": [
-            {"name": "lpuart1", "enabled": True},
-            {"name": "usart1", "enabled": True},
-        ],
-        "spi": [{"name": "spi1", "enabled": True}],
-        "i2c": [{"name": "i2c1", "enabled": True}],
-        "can": [{"name": "fdcan1", "enabled": True}],
-        "watchdog": [{"name": "iwdg", "enabled": True, "watchdog0": True}],
-        "rng": [{"name": "rng", "enabled": False}],
-    }
 
 
-_HEADER = '''"""Generated by script/generate-zephyr-boards.py; do not edit.
-
-The devicetree facts ESPHome's lookups use for each board at VERSION, for
-`framework: type: zephyr`.
-"""
-'''
-
-
-_RENDER_ROW: dict[str, Any] = {
-    "name": "XIAO STM32C5",
-    "variant": "STM32C5",
-    "console": "usart2",
-    # Too long for one line: one item per line, each on one line if it fits
-    "uart": [
-        {"name": "usart2", "enabled": True},
-        {"name": "usart10", "enabled": False, "parent": "sci10"},
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"path": "/other"},
+        {"labels": ["b"]},
+        {"aliases": ["led0"]},
+        {"status": "disabled"},
+        {"compats": ["st,x"]},
+        {"matching_compat": "st,x"},
+        {"binding_path": "x.yaml"},
+        {"buses": ["uart"]},
+        {"on_buses": ["i2c"]},
+        {"bus_node": "node"},
+        {"props": {"speed": _prop(2)}},
+        {"props": {"speed": _prop(1, "array")}},
+        {"props": {}},
+        {"regs": [1]},
+        {"ranges": [1]},
+        {"interrupts": [1]},
+        {"pinctrls": [1]},
+        {"dep_ordinal": 1},
     ],
-    "pinctrl_states": {
-        "uart0": [
-            {
-                "name": "default",
-                "node": "uart0_default",
-                "groups": {"group1": [1, 2], "group2": []},
-            }
-        ]
-    },
-    "pm_states": True,
-    "partitions": [("mcuboot", 0x0, 0x10000), ("storage", 0xF8000, 0x8000)],
-}
-
-
-def test_render() -> None:
-    table = BoardTable(
-        "4.5.0", {"xiao": _RENDER_ROW, "nucleo": {"name": "N", "variant": "STM32C5"}}
-    )
-    assert generate_boards.render("zephyr", table) == (
-        _HEADER
-        + """
-from .const import VARIANT_STM32C5
-
-VERSION = "4.5.0"
-
-BOARDS = {
-    "nucleo": {"name": "N", "variant": VARIANT_STM32C5},
-    "xiao": {
-        "name": "XIAO STM32C5",
-        "variant": VARIANT_STM32C5,
-        "console": "usart2",
-        "uart": [
-            {"name": "usart2", "enabled": True},
-            {"name": "usart10", "enabled": False, "parent": "sci10"},
-        ],
-        "pinctrl_states": {
-            "uart0": [
-                {
-                    "name": "default",
-                    "node": "uart0_default",
-                    "groups": {"group1": [1, 2], "group2": []},
-                },
-            ],
-        },
-        "pm_states": True,
-        "partitions": [("mcuboot", 0x0, 0x10000), ("storage", 0xF8000, 0x8000)],
-    },
-}
-"""
+    ids=lambda changes: next(iter(changes)),
+)
+def test_facts_tell_nodes_apart(changes: dict[str, Any]) -> None:
+    same = {"props": {"speed": _prop(1)}}
+    assert generate_boards._facts(_edt(_node("a", **same))) != generate_boards._facts(
+        _edt(_node("a", **(same | changes)))
     )
 
 
-def test_render_without_boards() -> None:
-    assert generate_boards.render("zephyr", BoardTable("4.5.0", {})) == (
-        _HEADER + '\nVERSION = "4.5.0"\n\nBOARDS = {}\n'
-    )
-
-
-def test_list_boards_failure_names_the_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scripts = tmp_path / "zephyr" / "scripts"
-    scripts.mkdir(parents=True)
-    (scripts / "list_boards.py").write_text("raise RuntimeError('broken board.yml')")
-    monkeypatch.setattr(generate_boards, "build_workspace", lambda: ("m", "v4.5.0"))
-    monkeypatch.setattr(
-        generate_boards, "get_build_paths", lambda *_: (Path(sys.executable), tmp_path)
-    )
-
-    with pytest.raises(EsphomeError, match="broken board.yml"):
-        generate_boards._list_boards()
+@pytest.mark.parametrize(
+    "changes", [{"dts_source": "/ { x; };"}, {"chosen_nodes": {"console": _node("a")}}]
+)
+def test_facts_tell_devicetrees_apart(changes: dict[str, Any]) -> None:
+    assert generate_boards._facts(_edt()) != generate_boards._facts(_edt(**changes))
 
 
 @pytest.fixture
-def listed_boards(monkeypatch: pytest.MonkeyPatch) -> None:
-    """board_tables() over _BOARDS, without installing a workspace or reading a
-    devicetree."""
+def live_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Zephyr's dts step, which writes the files in the returned dict."""
+    workspace = tmp_path / "ws"
+    posix = workspace.as_posix()
+    written: dict[str, Any] = {
+        "pre": f'# 1 "{posix}/zephyr/boards/x.dts"\n/ {{ path = "/soc/uart@1"; }};\n',
+        "args": f"/py;{posix}/gen_edt.py;--dts;/b/a;--dts-out;/b/b;--edt-pickle-out;/b/c;"
+        f"--bindings-dirs;{posix}/zephyr/dts/bindings",
+        "edt": _edt(_node("a")),
+    }
+
+    def _read(board: str, cmake_args: list[str]) -> SimpleNamespace:
+        step_dir = CORE.relative_build_path(".zephyr_dts")
+        (step_dir / "zephyr").mkdir(parents=True)
+        (step_dir / "zephyr" / "zephyr.dts.pre").write_text(written["pre"])
+        (step_dir / "build_info.yml").write_text(
+            f"cmake:\n  application:\n    source-dir: '{step_dir.as_posix()}'\n"
+            f"  board:\n    path:\n     - '{posix}/zephyr/boards/x'\n"
+        )
+        [trace] = [a for a in cmake_args if a.startswith("--trace-redirect=")]
+        call = ["COMMAND", written["args"], "WORKING_DIRECTORY", "/b"]
+        _write_trace(Path(trace.partition("=")[2]), ("execute_process", call))
+        return written["edt"]
+
+    monkeypatch.setattr(dts_lookup, "reuse_or_build_edt", _read)
+    monkeypatch.setattr(generate_boards, "build_workspace", lambda: ("m", "v4.5.0"))
+    monkeypatch.setattr(
+        generate_boards, "get_build_paths", lambda *_: (Path("py"), workspace)
+    )
+    return written
+
+
+def test_read_board(live_read: dict[str, Any], tmp_path: Path) -> None:
+    """Workspace paths are stored without the workspace, and nothing else of this
+    machine is."""
+    read = generate_boards._read_board("x", tmp_path / "build")
+
+    assert read.files["zephyr.dts.pre"] == (
+        '# 1 "@WORKSPACE@/zephyr/boards/x.dts"\n/ { path = "/soc/uart@1"; };\n'
+    )
+    assert json.loads(read.files["gen_edt.json"]) == [
+        "--bindings-dirs",
+        "@WORKSPACE@/zephyr/dts/bindings",
+    ]
+    assert json.loads(read.files["build_info.yml"]) == {
+        "cmake": {"board": {"path": ["@WORKSPACE@/zephyr/boards/x"]}}
+    }
+    assert set(read.files) == set(dts_lookup.STORED_FILES)
+    assert read.facts == generate_boards._facts(live_read["edt"])
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("pre", '# 1 "/home/me/x.dts"\n'),
+        ("pre", '# 1 "C:/Users/me/x.dts"\n'),
+        (
+            "args",
+            "/gen_edt.py;--dts;a;--dts-out;b;--edt-pickle-out;c;--bindings-dirs;/home/me",
+        ),
+    ],
+)
+def test_read_board_rejects_a_path_of_this_machine(
+    live_read: dict[str, Any], tmp_path: Path, name: str, text: str
+) -> None:
+    live_read[name] = text
+    with pytest.raises(EsphomeError, match="which is not in the workspace"):
+        generate_boards._read_board("x", tmp_path / "build")
+
+
+_FILES = {
+    "zephyr.dts.pre": "/ { };\n",
+    "gen_edt.json": "[]",
+    "build_info.yml": "{}",
+}
+
+
+def _board_files(**changes: Any) -> BoardFiles:
+    values: dict[str, Any] = {
+        "version": "4.5.0",
+        "boards": {
+            "b": Board("Board B", "STM32C5", _FILES),
+            "a/soc": Board('Board 1.4" (soc)', "STM32C5", _FILES),
+        },
+    }
+    return BoardFiles(**(values | changes))
+
+
+def _variant_module(name: str) -> Any:
+    def _config_schema(config: dict[str, Any]) -> None:
+        assert list(config) == ["framework"]
+        assert config["framework"]["type"] == "zephyr"
+        assert CORE.data[KEY_CORE] == {KEY_TARGET_PLATFORM: "stm32"}
+
+    return SimpleNamespace(VARIANT=_variant(name), config_schema=_config_schema)
+
+
+@pytest.fixture
+def generator(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """platform_boards() with boards from the returned dict, whose stored devicetrees
+    say what its "stored" has for them, else what the live read says."""
+    state: dict[str, Any] = {"boards": {"one": _BOARDS["one"]}, "stored": {}}
+
+    def _read_board(board: str, build_path: Path) -> Any:
+        return generate_boards._Read(_FILES, generate_boards._facts(_edt(_node(board))))
+
+    def stored_edt(zip_path: Path, board: str) -> Any:
+        with zipfile.ZipFile(zip_path) as stored:
+            assert f"{board}/zephyr.dts.pre" in stored.namelist()
+        return state["stored"].get(board, _edt(_node(board)))
+
     monkeypatch.setattr(
         generate_boards, "install_workspace_and_toolchain", lambda: None
     )
-    monkeypatch.setattr(generate_boards, "_list_boards", lambda: _BOARDS)
-    monkeypatch.setattr(generate_boards, "board_row", lambda *_: {})
-    monkeypatch.setattr(generate_boards, "_check_row", lambda *_: None)
+    monkeypatch.setattr(generate_boards, "_list_boards", lambda: state["boards"])
+    monkeypatch.setattr(generate_boards, "_read_board", _read_board)
+    monkeypatch.setattr(dts_lookup, "stored_edt", stored_edt)
+    return state
+
+
+def test_platform_boards(generator: dict[str, Any], tmp_path: Path) -> None:
+    generator["boards"] = _BOARDS
+    result = generate_boards.platform_boards(
+        "stm32", {"C5": _variant_module("C5")}, tmp_path
+    )
+    boards = list(generate_boards._variant_targets(_variant(), _BOARDS))
+    assert list(result) == ["zephyr"]
+    files = result["zephyr"]
+    assert files.version == ZEPHYR_MAINLINE.default_version
+    assert list(files.boards) == boards
+    assert files.boards["mixed/stm32c562xx"] == Board(
+        "Mixed (stm32c562xx)", "C5", _FILES
+    )
+
+
+def test_platform_boards_of_two_framework_types(
+    generator: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each at its own default version, listing Zephyr's boards once, whatever the
+    number of variants."""
+    ncs = ZephyrManifest(
+        framework_type="ncs",
+        source=NRF_CONNECT_SDK,
+        workspace_prefix="ncs",
+        default_version="3.4.0",
+        min_version=cv.Version(3, 4, 0),
+    )
+    configs: list[str] = []
+    listings: list[str] = []
+
+    def _module(name: str, soc_series: str) -> Any:
+        return SimpleNamespace(
+            VARIANT=_variant(name, soc_series, alt_manifests=(ncs,)),
+            config_schema=lambda config: configs.append(config["framework"]["type"]),
+        )
+
+    def _list_boards() -> dict[str, Any]:
+        listings.append(configs[-1])
+        return _BOARDS
+
+    monkeypatch.setattr(generate_boards, "_list_boards", _list_boards)
+    result = generate_boards.platform_boards(
+        "stm32",
+        {"C5": _module("C5", "stm32c5x"), "F4": _module("F4", "stm32f4x")},
+        tmp_path,
+    )
+    assert listings == ["zephyr", "ncs"]
+    assert result["zephyr"].version == ZEPHYR_MAINLINE.default_version
+    assert result["ncs"].version == "3.4.0"
+    for files in result.values():
+        assert files.boards["one"].variant == "C5"
+        assert files.boards["other"].variant == "F4"
+
+
+def test_platform_boards_without_a_board(
+    generator: dict[str, Any], tmp_path: Path
+) -> None:
+    generator["boards"] = {"other": _BOARDS["other"]}
+    with pytest.raises(EsphomeError, match="Variant C5 has no boards"):
+        generate_boards.platform_boards(
+            "stm32", {"C5": _variant_module("C5")}, tmp_path
+        )
+
+
+def test_platform_boards_with_a_board_of_two_variants(
+    generator: dict[str, Any], tmp_path: Path
+) -> None:
+    modules = {name: _variant_module(name) for name in ("C5", "C6")}
+    with pytest.raises(EsphomeError, match="Board one .* matches variants C5 and C6"):
+        generate_boards.platform_boards("stm32", modules, tmp_path)
+
+
+@pytest.mark.parametrize("stored", [None, _edt(_node("one", status="disabled"))])
+def test_platform_boards_checks_each_stored_devicetree(
+    generator: dict[str, Any], tmp_path: Path, stored: Any
+) -> None:
+    """One that is missing, or that says something else than Zephyr's own read."""
+    generator["stored"]["one"] = stored
+    with pytest.raises(EsphomeError, match="Board one: the stored devicetree differs"):
+        generate_boards.platform_boards(
+            "stm32", {"C5": _variant_module("C5")}, tmp_path
+        )
 
 
 @pytest.mark.parametrize(
-    ("change", "error"),
+    ("module", "function", "message"),
     [
-        ({}, None),
-        # A lookup answers from the row, but not as the devicetree does
-        ({"console": "usart1"}, "answers differently for console: 'usart1', not"),
+        (generate_boards, "_read_board", "Can't read the devicetree of board one: x"),
+        (dts_lookup, "stored_edt", "Can't read the stored devicetree of board one: x"),
     ],
 )
-def test_check_row(
+def test_platform_boards_names_the_board_it_cant_read(
+    generator: dict[str, Any],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    change: dict[str, Any],
-    error: str | None,
+    module: ModuleType,
+    function: str,
+    message: str,
 ) -> None:
-    board = "xiao_stm32c5"
-    CORE.build_path = tmp_path
-    console = FakeNode(["lpuart1"], ["uart"])
-    edt = FakeEdt(
-        [FakeNode(["usart1"], ["uart"]), console], {"zephyr,console": console}
-    )
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
-    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "stm32"}
-    stm32c5.config_schema(
-        {CONF_BOARD: board, CONF_FRAMEWORK: zephyr_framework_schema()({})}
-    )
-    table = ModuleType("esphome.components.stm32.zephyr_boards")
-    table.BOARDS = {}
-    monkeypatch.setitem(sys.modules, table.__name__, table)
-    row = {"name": "XIAO", "variant": "STM32C5"}
-    row |= dts_lookup.board_row(board, stm32c5.VARIANT) | change
+    def _fail(*_: Any) -> None:
+        raise dts_lookup.DtsReadError("x")
 
-    if error is None:
-        generate_boards._check_row("stm32", "zephyr", board, row)
-    else:
-        with pytest.raises(EsphomeError, match=error):
-            generate_boards._check_row("stm32", "zephyr", board, row)
-    # The table is empty again for the next board
-    assert table.BOARDS == {}
+    monkeypatch.setattr(module, function, _fail)
+    with pytest.raises(EsphomeError, match=message):
+        generate_boards.platform_boards(
+            "stm32", {"C5": _variant_module("C5")}, tmp_path
+        )
 
 
-@pytest.mark.usefixtures("listed_boards")
-def test_board_tables_reject_a_variant_without_boards(
+def test_render_zip_is_what_the_reader_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A series that matches no board, such as a typo
+    files = _board_files(
+        boards={"a/soc": Board("A", "X", _FILES | {"zephyr.dts.pre": "@WORKSPACE@/x"})}
+    )
+    path = tmp_path / "x.zip"
+    path.write_bytes(generate_boards.render_zip(files))
     monkeypatch.setattr(
-        stm32c5, "VARIANT", dataclasses.replace(stm32c5.VARIANT, soc_series="stm32c5")
+        dts_lookup, "CORE", SimpleNamespace(framework_version=files.version)
     )
-
-    with pytest.raises(EsphomeError, match="STM32C5 has no boards for framework type"):
-        generate_boards.board_tables("stm32", _C5_ONLY, tmp_path)
-
-
-_COMPONENTS = Path(generate_boards.__file__).parent.parent
-
-
-@pytest.mark.parametrize(
-    "platform",
-    sorted(
-        p.parent.parent.name for p in _COMPONENTS.glob("*/zephyr_variants/__init__.py")
-    ),
-)
-def test_every_framework_type_has_its_board_table(platform: str) -> None:
-    """The gate imports <platform>/<framework_type>_boards.py in every build."""
-    variants = import_module(f"esphome.components.{platform}.zephyr_variants")
-    framework_types = {
-        manifest.framework_type
-        for module in variants.VARIANT_MODULES.values()
-        for manifest in module.VARIANT.manifests
+    assert dts_lookup._read_stored(path, "a/soc", "/ws") == _FILES | {
+        "zephyr.dts.pre": "/ws/x"
     }
-    for framework_type in framework_types:
-        table = import_module(f"esphome.components.{platform}.{framework_type}_boards")
-        assert isinstance(table.BOARDS, dict)
+    assert dts_lookup._read_stored(path, "b", "/ws") is None
+    # The same boards make the same file, whenever it is made
+    with zipfile.ZipFile(path) as stored:
+        assert {info.date_time for info in stored.infolist()} == {(1980, 1, 1, 0, 0, 0)}
 
 
-def _committed_boards() -> list[tuple[str, str, str]]:
-    """(platform, framework type, board) for every row of every committed table."""
-    rows = []
-    for init in sorted(_COMPONENTS.glob("*/zephyr_variants/__init__.py")):
-        platform = init.parent.parent.name
-        variants = import_module(f"esphome.components.{platform}.zephyr_variants")
-        for framework_type in sorted(
-            {
-                manifest.framework_type
-                for module in variants.VARIANT_MODULES.values()
-                for manifest in module.VARIANT.manifests
-            }
-        ):
-            table = import_module(
-                f"esphome.components.{platform}.{framework_type}_boards"
-            )
-            rows += [(platform, framework_type, board) for board in table.BOARDS]
-    return rows
-
-
-@pytest.mark.parametrize(("platform", "framework_type", "board"), _committed_boards())
-def test_lookups_use_the_committed_board_table(
-    platform: str, framework_type: str, board: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    table = import_module(f"esphome.components.{platform}.{framework_type}_boards")
-    variants = import_module(f"esphome.components.{platform}.zephyr_variants")
-    module = variants.VARIANT_MODULES[table.BOARDS[board]["variant"]]
-    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
-    module.config_schema(
-        {
-            CONF_BOARD: board,
-            CONF_FRAMEWORK: zephyr_framework_schema()({CONF_TYPE: framework_type}),
-        }
+def test_zip_up_to_date(tmp_path: Path) -> None:
+    files = _board_files()
+    path = tmp_path / "x.zip"
+    assert not generate_boards.zip_up_to_date(path, files)
+    path.write_bytes(generate_boards.render_zip(files))
+    assert generate_boards.zip_up_to_date(path, files)
+    assert not generate_boards.zip_up_to_date(path, files._replace(version="4.6.0"))
+    changed = Board("Board B", "STM32C5", _FILES | {"gen_edt.json": '["x"]'})
+    assert not generate_boards.zip_up_to_date(
+        path, files._replace(boards=files.boards | {"b": changed})
     )
 
-    def no_devicetree(board: str) -> None:
-        raise AssertionError(f"read the devicetree of {board}")
 
-    monkeypatch.setattr(dts_lookup, "get_edt", no_devicetree)
-    assert CORE.framework_version == cv.Version.parse(table.VERSION)
-    generate_boards._lookup_answers(board, module.VARIANT)
+def test_render_boards() -> None:
+    assert generate_boards.render_boards("zephyr", _board_files()) == (
+        '''"""Generated by script/generate-zephyr-boards.py; do not edit.
+
+The boards of `framework: type: zephyr` at VERSION, by their `board:` name.
+"""
+
+from ..const import VARIANT_STM32C5
+
+VERSION = "4.5.0"
+
+BOARDS: dict[str, dict[str, str]] = {
+    "a/soc": {
+        "name": 'Board 1.4" (soc)',
+        "variant": VARIANT_STM32C5,
+    },
+    "b": {
+        "name": "Board B",
+        "variant": VARIANT_STM32C5,
+    },
+}
+'''
+    )
 
 
-@pytest.mark.usefixtures("listed_boards")
-def test_board_tables_reject_a_board_of_two_variants(tmp_path: Path) -> None:
-    # A second variant whose series overlaps STM32C5's
-    other = ModuleType("stm32c5_copy")
-    other.VARIANT = dataclasses.replace(stm32c5.VARIANT, name="STM32C5COPY")
-    other.config_schema = stm32c5.config_schema
+def test_render_boards_with_several_variants() -> None:
+    files = _board_files(
+        boards={"b": Board("B", "STM32F10", {}), "a/soc": Board("A", "STM32F4", {})}
+    )
+    assert (
+        "\nfrom ..const import VARIANT_STM32F4, VARIANT_STM32F10\n"
+    ) in generate_boards.render_boards("zephyr", files)
 
-    with pytest.raises(
-        EsphomeError,
-        match="dual/stm32c5a3xx/m33 of framework type zephyr matches variants "
-        "STM32C5 and STM32C5COPY",
-    ):
-        generate_boards.board_tables(
-            "stm32", {"STM32C5": stm32c5, "STM32C5COPY": other}, tmp_path
-        )
+
+_COMPONENTS: Path = Path(generate_boards.__file__).parent.parent
 
 
 @pytest.mark.parametrize(
@@ -550,20 +662,21 @@ def test_board_tables_reject_a_board_of_two_variants(tmp_path: Path) -> None:
         ["NRF52", "NRF5340", "NRF54L15", "NRF54LM20A"],
     ],
 )
-def test_render_passes_ruff(tmp_path: Path, variants: list[str]) -> None:
+def test_render_boards_passes_ruff(tmp_path: Path, variants: list[str]) -> None:
     # Board names with quotes, such as "ESP32-C6 LCD 1.47\""
     names = ["B", 'LCD 1.47"', "Board's", "Board's 1.47\""]
-    rows = {
-        f"board{i}": {**_RENDER_ROW, "name": names[i % len(names)], "variant": v}
-        for i, v in enumerate(variants)
+    boards = {
+        f"board{i}": Board(names[i % len(names)], variant, {})
+        for i, variant in enumerate(variants)
     }
-    table = tmp_path / "zephyr_boards.py"
-    table.write_text(generate_boards.render("zephyr", BoardTable("4.5.0", rows)))
-
+    path = tmp_path / "zephyr_boards.py"
+    path.write_text(
+        generate_boards.render_boards("zephyr", _board_files(boards=boards))
+    )
     config = str(_COMPONENTS.parent.parent / "pyproject.toml")
     for command in (("format", "--check"), ("check",)):
         result = subprocess.run(
-            [sys.executable, "-m", "ruff", *command, str(table), "--config", config],
+            [sys.executable, "-m", "ruff", *command, str(path), "--config", config],
             capture_output=True,
             text=True,
             check=False,
@@ -571,27 +684,124 @@ def test_render_passes_ruff(tmp_path: Path, variants: list[str]) -> None:
         assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.usefixtures("listed_boards")
-def test_board_tables_list_the_boards_once_per_framework_type(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _framework_types() -> list[tuple[str, ZephyrManifest]]:
+    """(platform, manifest) for every framework type of every Zephyr platform."""
+    result = {}
+    for init in sorted(_COMPONENTS.glob("*/zephyr_variants/__init__.py")):
+        platform = init.parent.parent.name
+        # TODO: no board files yet; the generator fails for the Silicon Labs SDK
+        if platform == "silabs":
+            continue
+        variants = import_module(f"esphome.components.{platform}.zephyr_variants")
+        for module in variants.VARIANT_MODULES.values():
+            for manifest in module.VARIANT.manifests:
+                result[platform, manifest.framework_type] = manifest
+    return [(platform, manifest) for (platform, _), manifest in result.items()]
+
+
+@pytest.mark.parametrize(
+    ("platform", "manifest"),
+    _framework_types(),
+    ids=lambda v: v if isinstance(v, str) else v.framework_type,
+)
+def test_committed_board_files(platform: str, manifest: ZephyrManifest) -> None:
+    """Both are of the default version and hold the same boards. Without them every
+    build reads the devicetree from Zephyr, and nothing says so."""
+    package = f"esphome.components.{platform}.zephyr_variants"
+    variants = import_module(package)
+    listed = import_module(f"{package}.{manifest.framework_type}_boards")
+    version = manifest.default_version
+    assert version == listed.VERSION
+    path = dts_lookup.devicetree_zip(platform, manifest.framework_type, version)
+    with zipfile.ZipFile(path) as stored:
+        index = json.loads(stored.read(dts_lookup.STORED_INDEX))
+    assert (index["version"], index["format"]) == (version, dts_lookup.STORED_FORMAT)
+    assert index["boards"] == list(listed.BOARDS)
+    assert {row["variant"] for row in listed.BOARDS.values()} == {
+        name
+        for name, module in variants.VARIANT_MODULES.items()
+        if manifest in module.VARIANT.manifests
+    }
+
+
+@pytest.fixture
+def script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The script, for a components folder with one Zephyr platform."""
+    path = Path(__file__).parents[4] / "script" / "generate-zephyr-boards.py"
+    spec = importlib.util.spec_from_file_location("generate_zephyr_boards", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    components = tmp_path / "esphome" / "components"
+    package = components / "stm32" / "zephyr_variants"
+    package.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    monkeypatch.setattr(module, "components", components)
+    monkeypatch.setattr(
+        module, "platform_boards", lambda *_: {"zephyr": _board_files()}
+    )
+    monkeypatch.setattr(
+        module,
+        "devicetree_zip",
+        lambda platform, framework_type, version: (
+            package / f"{framework_type}_{version}_devicetree.zip"
+        ),
+    )
+    return module
+
+
+def test_script_writes_then_accepts_its_files(
+    script: ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    listings: list[str | None] = []
+    script.main(check=False)
+    assert capsys.readouterr().out.splitlines() == [
+        "zephyr_boards.py of stm32 updated successfully.",
+        "zephyr_4.5.0_devicetree.zip of stm32 updated successfully.",
+    ]
+    script.main(check=False)
+    assert capsys.readouterr().out == ""
+    script.main(check=True)
+    assert "up to date" in capsys.readouterr().out
 
-    def list_boards() -> dict[str, Any]:
-        listings.append(zephyr_framework_type())
-        return _BOARDS
 
-    # A second variant of another series, on the same manifest
-    other = ModuleType("stm32f4")
-    other.VARIANT = dataclasses.replace(
-        stm32c5.VARIANT, name="STM32F4", soc_series="stm32f4x"
+def _remove(path: Path) -> None:
+    path.unlink()
+
+
+def _edit_boards(path: Path) -> None:
+    path.write_text("BOARDS = {}\n", encoding="utf-8")
+
+
+def _edit_zip(path: Path) -> None:
+    path.write_bytes(generate_boards.render_zip(_board_files(version="4.4.0")))
+
+
+@pytest.mark.parametrize(
+    ("name", "change"),
+    [
+        ("zephyr_boards.py", _remove),
+        ("zephyr_boards.py", _edit_boards),
+        ("zephyr_4.5.0_devicetree.zip", _remove),
+        ("zephyr_4.5.0_devicetree.zip", _edit_zip),
+    ],
+)
+def test_script_check_fails_on_an_outdated_file(
+    script: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    change: Callable[[Path], None],
+) -> None:
+    """It names the file and leaves it alone."""
+    script.main(check=False)
+    path = script.components / "stm32" / "zephyr_variants" / name
+    change(path)
+    before = path.read_bytes() if path.is_file() else None
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as err:
+        script.main(check=True)
+    assert err.value.code == 1
+    out = capsys.readouterr().out
+    assert (
+        f"{path.relative_to(script.components.parent.parent)} is not up to date" in out
     )
-    other.config_schema = stm32c5.config_schema
-    monkeypatch.setattr(generate_boards, "_list_boards", list_boards)
-
-    tables = generate_boards.board_tables(
-        "stm32", {"STM32C5": stm32c5, "STM32F4": other}, tmp_path
-    )
-
-    assert listings == ["zephyr"]
-    assert tables["zephyr"].boards["nucleo_f401re"]["variant"] == "STM32F4"
+    assert out.count("is not up to date") == 1
+    assert (path.read_bytes() if path.is_file() else None) == before

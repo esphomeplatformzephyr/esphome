@@ -342,14 +342,20 @@ def install_git_modules(modules: "list[ZephyrModule]", sdk_url: str) -> list[Pat
     return paths
 
 
-def install_workspace_and_toolchain() -> None:
-    """The workspace first: its ``zephyr/SDK_VERSION`` picks the toolchain's version."""
+def install_workspace_and_toolchain() -> tuple[Path, Path, Path]:
+    """Install the workspace, then the toolchain its ``zephyr/SDK_VERSION`` picks.
+    Returns the venv's python, the workspace and the SDK."""
     # deferred: zephyr's __init__ may import this module
     from . import zephyr_additional_framework_projects, zephyr_variant
 
     manifest, version = build_workspace()
     check_and_install(manifest, version, zephyr_additional_framework_projects())
-    install_toolchain(get_build_paths(manifest, version)[1], zephyr_variant().toolchain)
+    python_executable, framework_path = get_build_paths(manifest, version)
+    return (
+        python_executable,
+        framework_path,
+        install_toolchain(framework_path, zephyr_variant().toolchain),
+    )
 
 
 def check_and_install(

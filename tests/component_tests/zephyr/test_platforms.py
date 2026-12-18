@@ -32,8 +32,9 @@ CONFIG_DIR = Path(__file__).parent / "config"
 @pytest.fixture
 def one_uart_board(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every board has one UART and one GPIO controller, so no build runs CMake."""
-    edt = FakeEdt([FakeNode(["uart0"], ["uart"]), FakeNode(["gpio0"])])
-    monkeypatch.setattr(dts_lookup, "get_edt", lambda board: edt)
+    uart = FakeNode(["uart0"], ["uart"])
+    edt = FakeEdt([uart, FakeNode(["gpio0"])], {"zephyr,console": uart})
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
 
 
 @pytest.mark.parametrize(

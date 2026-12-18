@@ -1,3 +1,4 @@
+from argparse import Namespace
 import asyncio
 from collections.abc import Callable, Hashable
 import importlib
@@ -341,13 +342,18 @@ def zephyr_add_overlay(content: str, image: str = "") -> None:
 
 def zephyr_entropy_to_code(rng_compat: str | None, advice: str = "") -> None:
     """Give random_bytes() an entropy source: the board's zephyr,entropy choice, else
-    the SoC's first `rng_compat` node, enabled; else Zephyr's insecure test generator.
+    the SoC's first `rng_compat` node, enabled and chosen; else Zephyr's insecure test
+    generator.
     `rng_compat` None: the chip has no hardware source to use. `advice` ends the
     warning the test generator gets."""
     board = zephyr_data()[KEY_BOARD]
     if rng_compat is not None and (label := get_rng_node_label(board, rng_compat)):
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
-        zephyr_add_overlay(f'&{label} {{ status = "okay"; }};')
+        # Zephyr reads only the chosen node; without it sys_rand_get() uses the cycle counter
+        zephyr_add_overlay(
+            f'&{label} {{ status = "okay"; }};\n'
+            f"/ {{ chosen {{ zephyr,entropy = &{label}; }}; }};"
+        )
         return
     zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
     _LOGGER.warning(
@@ -2096,11 +2102,13 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
 
     from esphome.upload_targets import PortType, get_port_type
 
+    from .toolchain import get_build_dir
+
     if host == "PYOCD" or get_port_type(host) in (PortType.SERIAL, PortType.BOOTSEL):
         from .build_zephyr import check_bootloader_built
 
         # Every non-OTA path writes the bootloader too
-        check_bootloader_built(CORE.relative_build_path(".west_build"))
+        check_bootloader_built(get_build_dir())
 
     if host == "BOOTSEL":
         upload_bootsel = _family_hook("upload_bootsel")
@@ -2121,7 +2129,7 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
         from .build_zephyr import run_west_flash_pyocd
 
         python_bin, framework_path, west_env = zephyr_west_install()
-        build_dir = CORE.relative_build_path(".west_build")
+        build_dir = get_build_dir()
         if not run_west_flash_pyocd(python_bin, framework_path, west_env, build_dir):
             raise EsphomeError("Zephyr pyocd flash failed")
         return True
@@ -2149,7 +2157,7 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
     from .build_zephyr import resolve_dev_id, run_west_flash_generic
 
     python_bin, framework_path, west_env = zephyr_west_install()
-    build_dir = CORE.relative_build_path(".west_build")
+    build_dir = get_build_dir()
     configured_runner = zephyr_data().get(KEY_RUNNER)
     # Disambiguate which attached probe to flash when the effective runner supports
     # device IDs -- see resolve_dev_id() for why this can't just always be forwarded,
@@ -2195,7 +2203,7 @@ def zephyr_board_cmake_args() -> list[str]:
     return args
 
 
-def run_compile(args: object, config: ConfigType) -> bool:
+def run_compile(args: Namespace, config: ConfigType) -> bool:
     """Build a platform's Zephyr variant with west."""
     # deferred: the variants module imports this one
     from esphome.build_helpers import pch
@@ -2214,26 +2222,20 @@ def run_compile(args: object, config: ConfigType) -> bool:
     from .framework import (
         add_shell_env,
         build_workspace,
-        check_and_install,
         get_build_env,
-        get_build_paths,
         install_git_modules,
-        install_toolchain,
+        install_workspace_and_toolchain,
     )
     from .mcuboot import check_mcuboot_swap_limit
-    from .toolchain import get_idedata
+    from .toolchain import get_build_dir, get_idedata
     from .variants import SILABS
 
     variant = zephyr_variant()
-    manifest, version = build_workspace()
-    # Again, for projects components asked for after code generation
-    check_and_install(manifest, version, zephyr_additional_framework_projects())
-    python_executable, framework_path = get_build_paths(manifest, version)
+    manifest, _ = build_workspace()
+    # Again: components may ask for more projects after code generation
+    python_executable, framework_path, sdk_path = install_workspace_and_toolchain()
     env = get_build_env(
-        python_executable,
-        framework_path,
-        install_toolchain(framework_path, variant.toolchain),
-        resolve_ccache_path(),
+        python_executable, framework_path, sdk_path, resolve_ccache_path()
     )
     if manifest is SILABS:
         from .commander_setup import check_and_install as commander_install
@@ -2263,7 +2265,7 @@ def run_compile(args: object, config: ConfigType) -> bool:
     extra_modules.extend(install_git_modules(modules, manifest.source.url))
 
     board = zephyr_data()[KEY_BOARD]
-    build_dir = CORE.relative_build_path(".west_build")
+    build_dir = get_build_dir()
     source_dir = CORE.relative_build_path("zephyr")
     pch_on = pch.pch_enabled()
     clean_changed_build(
