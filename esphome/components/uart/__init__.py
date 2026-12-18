@@ -70,6 +70,7 @@ from esphome.core import (
     CORE,
     ID,
     CoroPriority,
+    EsphomeError,
     core_data_accessor,
     coroutine_with_priority,
 )
@@ -309,52 +310,70 @@ def validate_host_config(config):
     return config
 
 
-def validate_zephyr_config(config):
-    if CORE.using_toolchain_zephyr and (CONF_TX_PIN in config or CONF_RX_PIN in config):
-        from esphome.components.zephyr import rtt_channel  # noqa: PLC0415
+def _zephyr_valid_pins(port: str | None) -> list[dict[str, frozenset[int]]]:
+    """The pins `port` can use, {"tx": ..., "rx": ...}; one per UART that has its own
+    when `port` is None."""
+    from esphome.components.zephyr import zephyr_variant
 
-        if rtt_channel(config.get(CONF_PORT, "")) is not None:
-            raise cv.Invalid(
-                "TX and RX pins are not used by an RTT port; it runs over the debug probe"
-            )
-        from esphome.components.zephyr import (
-            zephyr_variant,  # noqa: PLC0415
-            zephyr_variant_name,  # noqa: PLC0415
-        )
+    variant = zephyr_variant()
+    if by_instance := variant.uart_valid_pins_by_instance:
+        if port is None:
+            return list(by_instance.values())
+        return [by_instance[port]] if port in by_instance else []
+    return [variant.uart_valid_pins] if variant.uart_valid_pins else []
 
-        # Only esp32-family UART pins go through the GPIO matrix and can use any pin.
-        variant = zephyr_variant_name()
-        variant_info = zephyr_variant()
-        valid_pins = variant_info.uart_valid_pins if variant_info is not None else {}
-        valid_pins_by_instance = (
-            variant_info.uart_valid_pins_by_instance if variant_info is not None else {}
+
+def _zephyr_bad_pin(
+    config: ConfigType, valid_pins: dict[str, frozenset[int]]
+) -> str | None:
+    """The key of the first pin that `valid_pins` leaves out."""
+    for key, signal in ((CONF_TX_PIN, "tx"), (CONF_RX_PIN, "rx")):
+        if key in config and config[key][CONF_NUMBER] not in valid_pins[signal]:
+            return key
+    return None
+
+
+def validate_zephyr_config(config: ConfigType) -> ConfigType:
+    if not CORE.using_toolchain_zephyr or not (
+        CONF_TX_PIN in config or CONF_RX_PIN in config
+    ):
+        return config
+    from esphome.components.logger import USB_CDC, USB_SERIAL_JTAG
+    from esphome.components.zephyr import (
+        rtt_channel,
+        zephyr_variant,
+        zephyr_variant_name,
+    )
+
+    port = config.get(CONF_PORT)
+    if port is not None and rtt_channel(port) is not None:
+        raise cv.Invalid(
+            "TX and RX pins are not used by an RTT port; it runs over the debug probe"
         )
-        if not valid_pins and not valid_pins_by_instance:
-            raise cv.Invalid(
-                "TX and RX pins are not supported for UART on this Zephyr variant."
-            )
-        if valid_pins_by_instance:
-            # CONF_PORT is always set here (_fill_zephyr_uart_defaults() already ran).
-            port_value = config[CONF_PORT]
-            instance_key = (
-                port_value[1:].upper() if port_value.startswith("&") else port_value
-            )
-            instance_pins = valid_pins_by_instance.get(instance_key)
-            if instance_pins is None:
-                raise cv.Invalid(
-                    f"'{port_value}' does not support UART pin remapping on {variant}. "
-                    f"Valid instances: {', '.join(valid_pins_by_instance)}",
-                    path=[CONF_PORT],
-                )
-            valid_pins = instance_pins
-        for conf_key, signal in ((CONF_TX_PIN, "tx"), (CONF_RX_PIN, "rx")):
-            if conf_key in config:
-                pin_num = config[conf_key][CONF_NUMBER]
-                if pin_num not in valid_pins[signal]:
-                    raise cv.Invalid(
-                        f"GPIO{pin_num} does not support UART {signal.upper()} on {variant}",
-                        path=[conf_key],
-                    )
+    if port in (USB_CDC, USB_SERIAL_JTAG):
+        raise cv.Invalid("TX and RX pins are not used by a USB port")
+    name = zephyr_variant_name()
+    if not _zephyr_valid_pins(None):
+        raise cv.Invalid(
+            "TX and RX pins are not supported for UART on this Zephyr variant."
+        )
+    if not (choices := _zephyr_valid_pins(port)):
+        instances = ", ".join(zephyr_variant().uart_valid_pins_by_instance)
+        raise cv.Invalid(
+            f"'{port}' does not support UART pin remapping on {name}. "
+            f"Valid instances: {instances}",
+            path=[CONF_PORT],
+        )
+    bad = [_zephyr_bad_pin(config, valid_pins) for valid_pins in choices]
+    if None not in bad:
+        key = bad[0]
+        signal = "TX" if key == CONF_TX_PIN else "RX"
+        raise cv.Invalid(
+            f"GPIO{config[key][CONF_NUMBER]} does not support UART {signal} on {name}"
+            if len(bad) == 1
+            else f"No UART of {name} can use these pins",
+            path=[key],
+        )
     return config
 
 
@@ -490,32 +509,41 @@ def maybe_empty_debug(value: ConfigType | None) -> ConfigType:
 
 def validate_port(value):
     if CORE.using_toolchain_zephyr:
-        value = cv.string_strict(value)
-        from esphome.components.zephyr import validate_uart_label_override
-
-        if (override := validate_uart_label_override(value)) is not None:
-            return override
-        from esphome.components.zephyr import RTT_PORTS, validate_rtt_port
-
-        if value.upper() in RTT_PORTS:
-            return validate_rtt_port(value.upper())
-        if re.match(r"^UART[0-9]+$", value.upper()):
-            return value.upper()
-        raise cv.Invalid(
-            f"'{value}' is not a valid UART port -- use 'UART0', 'UART1', etc. to "
-            f"select a mapped port, {', '.join(RTT_PORTS)} for a SEGGER RTT channel, "
-            "or '&<devicetree-label>' to bind directly to a devicetree node"
+        from esphome.components.logger import (
+            USB_CDC,
+            USB_SERIAL_JTAG,
+            ZEPHYR_UART_RE,
+            ZEPHYR_USB_UARTS,
         )
+        from esphome.components.zephyr import (
+            RTT_PORTS,
+            validate_rtt_port,
+            zephyr_usb_uart_type,
+        )
+
+        port = cv.string_strict(value).upper()
+        if port in RTT_PORTS:
+            return validate_rtt_port(port)
+        if port in (USB_CDC, USB_SERIAL_JTAG):
+            if ZEPHYR_USB_UARTS.get(zephyr_usb_uart_type()) != port:
+                raise cv.Invalid(f"This chip has no {port}")
+            return port
+        # Code generation checks the name against the board's devicetree
+        if not ZEPHYR_UART_RE.fullmatch(port):
+            raise cv.Invalid(
+                f"'{value}' is not a UART name; use the board's own, such as USART2"
+            )
+        return port
     if not re.match(r"^/(?:[^/]+/)[^/]+$", value):
         raise cv.Invalid("Port must be a valid device path")
     return value
 
 
-def _fill_zephyr_uart_defaults(config):
-    if CORE.using_toolchain_zephyr and CONF_PORT not in config:
-        config = dict(config)
-        config[CONF_PORT] = "UART0"
-    return config
+def _validate_pin_or_port(config: ConfigType) -> ConfigType:
+    # Zephyr RTOS can pick the port and the board's devicetree its pins
+    if CORE.using_toolchain_zephyr:
+        return config
+    return cv.has_at_least_one_key(CONF_TX_PIN, CONF_RX_PIN, CONF_PORT)(config)
 
 
 DEBUG_SCHEMA = cv.Schema(
@@ -547,7 +575,6 @@ DEBUG_SCHEMA = cv.Schema(
 )
 
 CONFIG_SCHEMA = cv.All(
-    _fill_zephyr_uart_defaults,
     cv.Schema(
         {
             cv.GenerateID(): _uart_declare_type,
@@ -592,7 +619,7 @@ CONFIG_SCHEMA = cv.All(
             ),
         }
     ).extend(cv.COMPONENT_SCHEMA),
-    cv.has_at_least_one_key(CONF_TX_PIN, CONF_RX_PIN, CONF_PORT),
+    _validate_pin_or_port,
     validate_host_config,
     validate_zephyr_config,
     cv.key_requires(CONF_AUTO_BAUD_SYNC_BYTE, CONF_RX_PIN),
@@ -860,6 +887,139 @@ async def debug_to_code(config: ConfigType, parent: cg.MockObj) -> None:
     cg.add_define("USE_UART_DEBUGGER")
 
 
+def _zephyr_port_label(board: str, port: str) -> str:
+    """The devicetree label of a `port:`."""
+    from esphome.components.logger import USB_CDC, USB_SERIAL_JTAG, ZEPHYR_USB_SERIAL
+    from esphome.components.zephyr import (
+        resolve_uart_node_label,
+        rtt_channel,
+        zephyr_cdc_acm_label,
+    )
+
+    if (channel := rtt_channel(port)) is not None:
+        return f"rtt{channel}"
+    if port == USB_CDC:
+        # The board's own, or one that code generation adds
+        return zephyr_cdc_acm_label(0)
+    return resolve_uart_node_label(
+        board, ZEPHYR_USB_SERIAL if port == USB_SERIAL_JTAG else port
+    )
+
+
+def _zephyr_can_use(board: str, label: str, config: ConfigType) -> bool:
+    """Whether an entry without `port:` can take the UART `label`."""
+    from esphome.components.zephyr import (
+        is_usb_uart,
+        uart_has_pins,
+        zephyr_cdc_acm_label,
+        zephyr_data,
+    )
+
+    has_pins = CONF_TX_PIN in config or CONF_RX_PIN in config
+    if is_usb_uart(board, label):
+        # Another component, such as usb_cdc_acm, may have claimed the port
+        claimed = zephyr_data()["cdc_acm_users"].get(0)
+        return not has_pins and not (claimed and label == zephyr_cdc_acm_label(0))
+    if not has_pins:
+        return uart_has_pins(board, label)
+    return any(
+        _zephyr_bad_pin(config, valid_pins) is None
+        for valid_pins in _zephyr_valid_pins(label.upper())
+    )
+
+
+def _zephyr_uart_labels(board: str) -> dict[str, str]:
+    """The devicetree label of every `uart:` entry, by id. One without `port:` takes the
+    first UART, enabled ones first, that neither the logger nor another entry uses."""
+    from esphome.components.logger import zephyr_uart_label
+    from esphome.components.zephyr import get_uart_controller_labels, rtt_channel
+
+    logger_label = zephyr_uart_label()
+    entries = CORE.config[DOMAIN]
+    labels: dict[str, str] = {}
+    for entry in entries:
+        if (port := entry.get(CONF_PORT)) is None:
+            continue
+        label = _zephyr_port_label(board, port)
+        # claim_rtt_channel() reports a shared RTT channel
+        if label == logger_label and rtt_channel(port) is None:
+            raise EsphomeError(
+                f"uart '{entry[CONF_ID]}' uses {port}, which the logger writes to; "
+                "choose another port: or set the logger's hardware_uart: or baud_rate: 0"
+            )
+        labels[str(entry[CONF_ID])] = label
+    for entry in entries:
+        if CONF_PORT in entry:
+            continue
+        taken = {logger_label, *labels.values()}
+        uarts = get_uart_controller_labels(board)
+        label = next(
+            (x for x in uarts if x not in taken and _zephyr_can_use(board, x, entry)),
+            None,
+        )
+        if label is None:
+            raise EsphomeError(
+                f"Board '{board}' has no free UART for uart '{entry[CONF_ID]}': it has "
+                f"{', '.join(x.upper() for x in uarts) or 'none'}"
+                + (
+                    f", and the logger uses {logger_label.upper()}"
+                    if logger_label
+                    else ""
+                )
+            )
+        labels[str(entry[CONF_ID])] = label
+    return labels
+
+
+def _zephyr_uart_to_code(var: cg.MockObj, config: ConfigType) -> None:
+    from esphome.components.zephyr import (
+        claim_rtt_channel,
+        enable_rtt_node,
+        get_uart_port_name,
+        rtt_channel,
+        rtt_label_channel,
+        zephyr_cdc_acm_label,
+        zephyr_claim_cdc_acm,
+        zephyr_data,
+        zephyr_setup_uart_pinctrl,
+    )
+    from esphome.components.zephyr.const import KEY_BOARD
+
+    _add_zephyr_uart_prj_conf()
+    board = zephyr_data()[KEY_BOARD]
+    owner = f"uart '{config[CONF_ID]}'"
+    label = _zephyr_uart_labels(board)[str(config[CONF_ID])]
+    cg.add(
+        var.set_device(
+            cg.RawExpression(f"DEVICE_DT_GET_OR_NULL(DT_NODELABEL({label}))")
+        )
+    )
+    if CONF_PORT not in config:
+        _LOGGER.info("%s uses %s", owner, get_uart_port_name(board, label))
+    elif (channel := rtt_channel(config[CONF_PORT])) is not None:
+        # Enables the node; no pinctrl, and no pins to show
+        enable_rtt_node(channel, owner)
+        return
+    if label == zephyr_cdc_acm_label(0):
+        try:
+            zephyr_claim_cdc_acm(0, owner)
+        except cv.Invalid as err:
+            raise EsphomeError(str(err)) from err
+        cg.add_define("USE_UART_ZEPHYR_USB_CDC")
+        return
+    if (channel := rtt_label_channel(label)) is not None:
+        claim_rtt_channel(channel, owner)
+    tx_name, rx_name = zephyr_setup_uart_pinctrl(
+        board,
+        label,
+        config[CONF_TX_PIN][CONF_NUMBER] if CONF_TX_PIN in config else None,
+        config[CONF_RX_PIN][CONF_NUMBER] if CONF_RX_PIN in config else None,
+        config[CONF_BAUD_RATE],
+    )
+    cg.add(var.set_tx_pin_name(tx_name))
+    cg.add(var.set_rx_pin_name(rx_name))
+
+
 async def to_code(config):
     cg.add_global(uart_ns.using)
     # A hardware UART is configured; uart can also be loaded only for virtual UARTs
@@ -873,61 +1033,10 @@ async def to_code(config):
         await cg.add_pin(var.set_tx_pin, config.get(CONF_TX_PIN))
         await cg.add_pin(var.set_rx_pin, config.get(CONF_RX_PIN))
     await cg.add_pin(var.set_flow_control_pin, config.get(CONF_FLOW_CONTROL_PIN))
-    if CONF_PORT in config:
-        if CORE.using_toolchain_zephyr:
-            from esphome.components.zephyr import (
-                claim_rtt_channel,
-                enable_rtt_node,
-                resolve_uart_node_label,
-                rtt_channel,
-                rtt_label_channel,
-                validate_dts_label_exists,
-                zephyr_data,
-                zephyr_setup_uart_pinctrl,
-            )
-            from esphome.components.zephyr.const import KEY_BOARD
-
-            _add_zephyr_uart_prj_conf()
-
-            port_value = config[CONF_PORT]
-            channel = rtt_channel(port_value)
-            node_known = True
-            # A "&label" may name a zephyr,cdc-acm-uart node, which is unclocked (see
-            # mark_unclocked()); only the DTS knows, so mark it once is_unclocked() has a user.
-            if port_value.startswith("&"):
-                port_label = port_value[1:]
-                node_known = validate_dts_label_exists(
-                    "uart", zephyr_data()[KEY_BOARD], port_label
-                )
-                if (label_channel := rtt_label_channel(port_label)) is not None:
-                    claim_rtt_channel(label_channel, f"uart '{config[CONF_ID]}'")
-            elif channel is not None:
-                # Enabled by enable_rtt_node(); no pinctrl, and no pins to show
-                port_label = enable_rtt_node(channel, f"uart '{config[CONF_ID]}'")
-            else:
-                port_label = resolve_uart_node_label(
-                    zephyr_data()[KEY_BOARD], port_value
-                )
-            cg.add(
-                var.set_device(
-                    cg.RawExpression(
-                        f"DEVICE_DT_GET_OR_NULL(DT_NODELABEL({port_label}))"
-                    )
-                )
-            )
-            if channel is None:
-                tx_name, rx_name = zephyr_setup_uart_pinctrl(
-                    zephyr_data()[KEY_BOARD],
-                    port_label,
-                    config[CONF_TX_PIN][CONF_NUMBER] if CONF_TX_PIN in config else None,
-                    config[CONF_RX_PIN][CONF_NUMBER] if CONF_RX_PIN in config else None,
-                    config[CONF_BAUD_RATE],
-                    node_known,
-                )
-                cg.add(var.set_tx_pin_name(tx_name))
-                cg.add(var.set_rx_pin_name(rx_name))
-        else:
-            cg.add(var.set_name(config[CONF_PORT]))
+    if CORE.using_toolchain_zephyr:
+        _zephyr_uart_to_code(var, config)
+    elif CONF_PORT in config:
+        cg.add(var.set_name(config[CONF_PORT]))
     cg.add(var.set_rx_buffer_size(config[CONF_RX_BUFFER_SIZE]))
     if CORE.is_esp32:
         if CONF_RX_FULL_THRESHOLD not in config:

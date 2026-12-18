@@ -105,12 +105,14 @@ from .dts_lookup import (  # noqa: F401
     get_console_uart_name,
     get_rng_node_label,
     get_silabs_adc0_analog_buses,
+    get_uart_controller_labels,
     get_uart_port_name,
+    is_usb_uart,
     normalize_dts_label,
     resolve_uart_node_label,
     resolve_zephyr_bus,
+    uart_has_pins,
     validate_dts_label_exists,
-    validate_uart_label_override,
 )
 from .gpio import zephyr_pin_to_code as _zephyr_pin_to_code  # noqa: F401
 from .mcuboot import (  # noqa: F401

@@ -985,27 +985,20 @@ def test_zephyr_setup_uart_pinctrl_no_pins_warns_when_board_has_no_pinctrl(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     CORE.data[KEY_ZEPHYR] = empty_zephyr_data(variant="ESP32C6")
-    with patch(
-        "esphome.components.zephyr.dts_lookup.has_pinctrl_configured",
-        return_value=False,
+    with (
+        patch(
+            "esphome.components.zephyr.dts_lookup.has_pinctrl_configured",
+            return_value=False,
+        ),
+        patch(
+            "esphome.components.zephyr.dts_lookup.is_usb_uart",
+            return_value=False,
+        ),
     ):
         zephyr_setup_uart_pinctrl("some_board", "uart0", None, None, 115200)
     overlay = CORE.data[KEY_ZEPHYR]["overlay"][""]
     assert '&uart0 { status = "okay"; };' in overlay
     assert "has no pinctrl configured for port 'uart0'" in caplog.text
-
-
-def test_zephyr_setup_uart_pinctrl_unknown_node_reports_board_default() -> None:
-    # The pins can't be applied to a node ESPHome didn't find, so the log must not
-    # claim them.
-    CORE.data[KEY_ZEPHYR] = empty_zephyr_data(variant="ESP32C6")
-    names = zephyr_setup_uart_pinctrl(
-        "some_board", "uart0", 16, 17, 115200, node_known=False
-    )
-    assert names == ("board default", "board default")
-    assert "overlay" not in CORE.data[KEY_ZEPHYR] or not CORE.data[KEY_ZEPHYR][
-        "overlay"
-    ].get("")
 
 
 def test_zephyr_setup_uart_pinctrl_esp32_uses_gpio_macros_and_role_decode() -> None:

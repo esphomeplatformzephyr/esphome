@@ -727,6 +727,34 @@ def _zephyr_port(config: ConfigType) -> str:
     return USB_SERIAL_JTAG if port == ZEPHYR_USB_SERIAL else port
 
 
+def zephyr_uart_label() -> str | None:
+    """The devicetree label of the UART a Zephyr RTOS build logs to, for code
+    generation. None without a logger, with serial logging off or on a console
+    without a UART."""
+    from esphome.components.zephyr import (
+        resolve_uart_node_label,
+        rtt_channel,
+        zephyr_cdc_acm_label,
+        zephyr_data,
+    )
+    from esphome.components.zephyr.const import KEY_BOARD
+
+    config = CORE.config.get(DOMAIN)
+    if config is None or config[CONF_BAUD_RATE] == 0:
+        return None
+    port = _zephyr_port(config)
+    if port in CONSOLE_BACKENDS:
+        return None
+    if (channel := rtt_channel(port)) is not None:
+        return f"rtt{channel}"
+    if port == USB_CDC:
+        return zephyr_cdc_acm_label(0)
+    return resolve_uart_node_label(
+        zephyr_data()[KEY_BOARD],
+        ZEPHYR_USB_SERIAL if port == USB_SERIAL_JTAG else port,
+    )
+
+
 def _zephyr_uart_to_code(port: str, is_default: bool) -> None:
     """Enable `port` and make it Zephyr's console, where logger_zephyr.cpp finds it;
     a default port is the console already."""

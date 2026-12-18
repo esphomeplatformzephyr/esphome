@@ -300,12 +300,10 @@ def zephyr_setup_uart_pinctrl(
     tx_pin: int | None,
     rx_pin: int | None,
     baud_rate: int,
-    node_known: bool = True,
 ) -> tuple[str, str]:
     """Add the TX/RX pinctrl overlay (if either pin is given) and the bus-enable
     overlay for `port_label`, mirroring zephyr_setup_i2c_pinctrl()/
-    zephyr_setup_spi_pinctrl()'s shape. node_known=False skips the bus-enable
-    override -- it'd forward-reference an undeclared label.
+    zephyr_setup_spi_pinctrl()'s shape.
 
     Returns (tx, rx) as dump_config display strings, like zephyr_setup_i2c_pinctrl().
     A pin that isn't remapped (or couldn't be applied) shows "board default"."""
@@ -323,11 +321,11 @@ def zephyr_setup_uart_pinctrl(
     rx_display = _pin_display(rx_pin, zephyr_variant())
 
     if tx_pin is None and rx_pin is None:
-        if not node_known:
-            return tx_display, rx_display
-        from .dts_lookup import has_pinctrl_configured
+        from .dts_lookup import has_pinctrl_configured, is_usb_uart
 
-        if not has_pinctrl_configured(board, port_label):
+        if not has_pinctrl_configured(board, port_label) and not is_usb_uart(
+            board, port_label
+        ):
             _LOGGER.warning(
                 "Board '%s' has no pinctrl configured for port '%s' -- "
                 "assuming you've configured it yourself via `framework: "
@@ -338,16 +336,6 @@ def zephyr_setup_uart_pinctrl(
             )
         zephyr_add_overlay(f'&{port_label} {{ status = "okay"; }};')
         return tx_display, rx_display
-
-    if not node_known:
-        _LOGGER.warning(
-            "'%s' is not a devicetree node ESPHome found on board '%s' -- "
-            "tx_pin:/rx_pin: can't be applied to it this way. Configure pins "
-            "directly in your own `framework: overlays:` instead.",
-            port_label,
-            board,
-        )
-        return _BOARD_DEFAULT, _BOARD_DEFAULT
 
     family_module = zephyr_variant_family_module()
     if family_module is None or not hasattr(family_module, "uart_pinctrl"):

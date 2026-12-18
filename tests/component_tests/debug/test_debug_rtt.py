@@ -68,7 +68,7 @@ def test_rtt_console_rejected_without_rtt_family(
     ("config", "owner"),
     [
         ("debug_logger_rtt0.yaml", "logger"),
-        ("debug_uart_label_rtt0.yaml", "uart 'rtt_bus'"),
+        ("debug_uart_rtt0.yaml", "uart 'rtt_bus'"),
     ],
 )
 def test_rtt0_rejected_with_debug(

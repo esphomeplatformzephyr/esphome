@@ -9,11 +9,9 @@ esphome:
           data: [0x00, 0x20, 0x42]
 
 uart:
-  # uart0 uses the board's own default pinctrl (no tx_pin/rx_pin), uart1
-  # exercises the NRF_PSEL-based remap on a port this board never pinctrl's
-  # itself.
+  # The logger has uart0. uart1 exercises the NRF_PSEL-based remap.
   - id: uart_id
-    port: uart0
+    port: USB_CDC
     baud_rate: 115200
     data_bits: 8
     parity: NONE

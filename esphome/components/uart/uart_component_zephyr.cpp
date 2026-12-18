@@ -7,12 +7,21 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/wake.h"
+#ifdef USE_UART_ZEPHYR_USB_CDC
+#include "esphome/components/zephyr/usb_device.h"
+#endif
 
 namespace esphome::uart {
 
 ESPHOME_LOG_TAG(TAG, "uart.zephyr");
 
 void ZephyrUARTComponent::setup() {
+#ifdef USE_UART_ZEPHYR_USB_CDC
+  if (zephyr::usb_device_enable() != 0) {
+    this->mark_failed(LOG_STR("USB device not started"));
+    return;
+  }
+#endif
   if (this->device_ == nullptr || !device_is_ready(this->device_)) {
     this->mark_failed(LOG_STR("UART device not ready"));
     return;

@@ -8,7 +8,7 @@ from esphome.core import EsphomeError
 from .const import SEGGER_RTT_UART
 
 # Zephyr's RTT UART driver only binds nodes labelled rtt0..rtt3. Channel 3 also needs
-# SEGGER's buffer counts raised, so it stays reachable only through "&rtt3".
+# SEGGER's buffer counts raised, so it is usable only where the devicetree has an rtt3 node.
 RTT_PORTS = ("RTT0", "RTT1", "RTT2")
 _RTT_LABEL_RE = re.compile(r"rtt([0-3])")
 # Owner name debug: claims RTT0 under; it always keeps the channel

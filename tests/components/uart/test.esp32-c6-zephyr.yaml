@@ -6,7 +6,9 @@ esphome:
 
 uart:
   - id: uart_id
-    port: uart0
+    port: uart1
+    tx_pin: 4
+    rx_pin: 5
     baud_rate: 115200
     data_bits: 8
     parity: NONE

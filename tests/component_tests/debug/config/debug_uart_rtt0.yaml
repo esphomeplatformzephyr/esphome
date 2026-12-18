@@ -12,5 +12,5 @@ logger:
 
 uart:
   - id: rtt_bus
-    port: "&rtt0"
+    port: RTT0
     baud_rate: 115200

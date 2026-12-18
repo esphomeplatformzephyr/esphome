@@ -34,12 +34,6 @@ def test_rtt_port_accepted(set_core_config: SetCoreConfigCallable, port: str) ->
     assert uart.validate_port(port) == port.upper()
 
 
-def test_rtt3_port_rejected(set_core_config: SetCoreConfigCallable) -> None:
-    _zephyr(set_core_config, VARIANT_NRF52)
-    with pytest.raises(Invalid, match="not a valid UART port"):
-        uart.validate_port("RTT3")
-
-
 def test_rtt_port_rejected_on_family_without_rtt(
     set_core_config: SetCoreConfigCallable,
 ) -> None:

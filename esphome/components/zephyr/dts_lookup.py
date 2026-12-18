@@ -18,7 +18,6 @@ import zlib
 
 import yaml
 
-import esphome.config_validation as cv
 from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
 from esphome.helpers import write_file, write_file_if_changed
@@ -680,6 +679,9 @@ def get_console_uart_label(board: str) -> str | None:
     return node.labels[0]
 
 
+_USB_UART_COMPATS = {"zephyr,cdc-acm-uart", "espressif,esp32-usb-serial"}
+
+
 def get_uart_controller_labels(board: str) -> list[str]:
     """The board's UART labels, enabled ones first."""
     return _bus_node_labels(board, "uart")
@@ -715,6 +717,18 @@ def resolve_uart_node_label(board: str, hw_uart: str) -> str:
         )
     _LOGGER.debug("%s on board '%s' is %s", hw_uart, board, label)
     return label
+
+
+def is_usb_uart(board: str, label: str) -> bool:
+    """True if UART ``label`` is a USB port, which has no pins."""
+    return not _USB_UART_COMPATS.isdisjoint(_labeled_node(board, label).compats)
+
+
+def uart_has_pins(board: str, label: str) -> bool:
+    """True if the board's devicetree enables UART ``label`` or gives it pins."""
+    return _labeled_node(board, label).status == "okay" or has_pinctrl_configured(
+        board, label
+    )
 
 
 def get_uart_port_name(board: str, label: str) -> str:
@@ -820,21 +834,6 @@ def validate_dts_label_exists(platform: str, board: str, label: str) -> bool:
         )
         return False
     return True
-
-
-def validate_uart_label_override(value: str) -> str | None:
-    """If value is a '&<label>' devicetree label override, validate and return its
-    normalized ('&' + lowercased label) form; otherwise return None so the caller can
-    fall through to its own UART0/UART1/... symbol validation."""
-    if not value.startswith("&"):
-        return None
-    label = value[1:]
-    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", label):
-        raise cv.Invalid(
-            f"'{value}' is not a valid devicetree label override -- expected "
-            "'&<label>', e.g. '&usart2'"
-        )
-    return f"&{label.lower()}"
 
 
 def normalize_dts_label(value: str) -> str:
