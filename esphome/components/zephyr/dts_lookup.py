@@ -1,6 +1,6 @@
 """Read a board's devicetree with Zephyr's own devicetree step."""
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 import contextlib
 import hashlib
 import importlib
@@ -13,9 +13,12 @@ import subprocess
 import sys
 from types import ModuleType
 from typing import Any
+import zipfile
+import zlib
 
 import yaml
 
+from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
 from esphome.helpers import write_file
 
@@ -45,7 +48,7 @@ _BINDINGS_USED = "dts_bindings_used.txt"
 _MAKE_ESCAPE = re.compile(r"\\([ #])|\$\$")
 # Zephyr's record of the run, with the board's folders: their board.yml and the
 # revision.cmake pick the revision, and so the board's overlay files
-_BUILD_INFO = "build_info.yml"
+BUILD_INFO = "build_info.yml"
 # CMake files of the board's main folder that Zephyr includes before its dts module
 _BOARD_CMAKE = ("revision.cmake", "pre_dt_board.cmake")
 # Writes edt.pickle; Zephyr's build reruns the step when it changes too
@@ -55,18 +58,32 @@ _GEN_EDT = Path("scripts") / "dts" / "gen_edt.py"
 _RUN_ARGS = "esphome_dts_args.json"
 # Its list of the run's input files
 _INPUTS = "inputs"
+# The same file for an edt.pickle made from a stored devicetree
+_STORED_ARGS = "esphome_stored_dts_args.json"
+# Where the step writes, in its build folder: the preprocessed devicetree
+DTS_PRE = Path("zephyr") / "zephyr.dts.pre"
+
+# The stored devicetrees, made by script/generate-zephyr-boards.py: the list of boards,
+# and for each board a folder with what Zephyr's gen_edt.py read and the board's folders
+STORED_FORMAT = 1
+STORED_INDEX = "index.json"
+STORED_DTS = "zephyr.dts.pre"
+STORED_ARGS = "gen_edt.json"
+STORED_FILES = (STORED_DTS, STORED_ARGS, BUILD_INFO)
+# Stands for the workspace's folder in them
+STORED_WORKSPACE = "@WORKSPACE@"
 
 
-class _DtsReadError(Exception):
+class DtsReadError(Exception):
     """Why a board's devicetree couldn't be read."""
 
 
 def _load_edtlib(zephyr_base: Path) -> ModuleType:
     """Import the workspace's own edtlib, which edt.pickle's classes come from.
-    Raises _DtsReadError."""
+    Raises DtsReadError."""
     bundled = (zephyr_base / "scripts" / "dts" / "python-devicetree" / "src").resolve()
     if not bundled.is_dir():
-        raise _DtsReadError(f"the workspace has no devicetree library in {bundled}")
+        raise DtsReadError(f"the workspace has no devicetree library in {bundled}")
     # Another workspace's copy may be loaded already
     for key in [
         k for k in sys.modules if k == "devicetree" or k.startswith("devicetree.")
@@ -77,17 +94,156 @@ def _load_edtlib(zephyr_base: Path) -> ModuleType:
     try:
         return importlib.import_module("devicetree.edtlib")
     except ImportError as exc:
-        raise _DtsReadError(f"can't load edtlib from {bundled}: {exc}") from exc
+        raise DtsReadError(f"can't load edtlib from {bundled}: {exc}") from exc
     finally:
         # Only needed for the import; the modules stay loaded
         with contextlib.suppress(ValueError):
             sys.path.remove(str(bundled))
 
 
-def _reuse_or_build_edt(board: str) -> Any:
+def devicetree_zip(platform: str, framework_type: str, version: str) -> Path:
+    """The file with the stored devicetrees of `platform`'s boards."""
+    return (
+        Path(__file__).parent.parent
+        / platform
+        / "zephyr_variants"
+        / f"{framework_type}_{version}_devicetree.zip"
+    )
+
+
+def _stock_zip() -> Path | None:
+    """The stored devicetrees for this build's Zephyr version, or None. They hold
+    for an unchanged Zephyr only, which reads many settings from the environment."""
+    if CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]:
+        return None
+    manifest, _ = build_workspace()
+    path = devicetree_zip(
+        CORE.target_platform, manifest.framework_type, str(CORE.framework_version)
+    )
+    return path if path.is_file() else None
+
+
+def _read_stored(zip_path: Path, board: str, workspace: str) -> dict[str, str] | None:
+    """`board`'s stored files for a Zephyr installed in `workspace`, None when the
+    board isn't stored. Raises DtsReadError."""
+    # Escaped the same way in JSON and in the devicetree's line markers
+    workspace = json.dumps(workspace, ensure_ascii=False)[1:-1]
+    try:
+        with zipfile.ZipFile(zip_path) as stored:
+            index = json.loads(stored.read(STORED_INDEX))
+            wanted = (STORED_FORMAT, str(CORE.framework_version))
+            if (found := (index["format"], index["version"])) != wanted:
+                raise ValueError(f"format and version {found}, not {wanted}")
+            if board not in index["boards"]:
+                return None
+            return {
+                name: stored.read(f"{board}/{name}")
+                .decode()
+                .replace(STORED_WORKSPACE, workspace)
+                for name in STORED_FILES
+            }
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as err:
+        raise DtsReadError(f"can't read {zip_path}: {err!r}") from err
+
+
+def stored_edt(zip_path: Path, board: str) -> Any | None:
+    """Run Zephyr's gen_edt.py on `board`'s stored devicetree and load the edt.pickle
+    it writes, or the last run's when it read the same; None when the board isn't
+    stored. Raises DtsReadError."""
+    python, framework_path = get_build_paths(*build_workspace())
+    files = _read_stored(zip_path, board, framework_path.as_posix())
+    if files is None:
+        return None
+    try:
+        gen_edt_args = json.loads(files[STORED_ARGS])
+    except ValueError as err:
+        raise DtsReadError(f"can't read {STORED_ARGS} in {zip_path}: {err}") from err
+    build_dir = CORE.relative_build_path(".zephyr_dts").absolute()
+    edt_pickle = build_dir / "zephyr" / "edt.pickle"
+    args_file = build_dir / _STORED_ARGS
+    digest = hashlib.sha256(json.dumps(files).encode()).hexdigest()
+    run_args = json.dumps({"python": str(python), "stored": digest})
+    # Before unpickling: edt.pickle's classes come from the workspace's edtlib
+    _load_edtlib(framework_path / "zephyr")
+    with contextlib.suppress(OSError, ValueError, DtsReadError):
+        if args_file.read_text(encoding="utf-8") == run_args:
+            return _read_edt(edt_pickle)
+
+    _LOGGER.debug("Using the stored devicetree of board %s", board)
+    try:
+        _forget_last_run(build_dir)
+        dts = build_dir / DTS_PRE
+        dts.parent.mkdir(parents=True, exist_ok=True)
+        dts.write_text(files[STORED_DTS], encoding="utf-8")
+        # Where the live step leaves it, for what reads the board's folders
+        (build_dir / BUILD_INFO).write_text(files[BUILD_INFO], encoding="utf-8")
+    except OSError as exc:
+        raise DtsReadError(f"can't prepare the run: {exc}") from exc
+    cmd = [
+        str(python),
+        str(framework_path / "zephyr" / _GEN_EDT),
+        "--dts",
+        str(dts),
+        "--dts-out",
+        str(dts.with_name("zephyr.dts")),
+        "--edt-pickle-out",
+        str(edt_pickle),
+        *gen_edt_args,
+    ]
+    sdk_path = install_toolchain(framework_path, zephyr_variant().toolchain)
+    _run_dts_step(
+        cmd, get_build_env(python, framework_path, sdk_path, None), framework_path
+    )
+    edt = _read_edt(edt_pickle)
+    _save_run(args_file, run_args)
+    return edt
+
+
+def _save_run(args_file: Path, run_args: str) -> None:
+    """Let the next build reuse this run's edt.pickle."""
+    try:
+        write_file(args_file, run_args)
+    except EsphomeError as err:
+        # Only costs the next build a rerun
+        _LOGGER.warning(
+            "%s (%s); the next build reads the devicetree again", err, err.__cause__
+        )
+
+
+def _forget_last_run(build_dir: Path) -> None:
+    """A run that doesn't finish must leave nothing to reuse or read. Raises OSError."""
+    for path in (_RUN_ARGS, _STORED_ARGS, Path("zephyr") / "edt.pickle"):
+        (build_dir / path).unlink(missing_ok=True)
+
+
+def _stored_or_live_edt(board: str) -> Any:
+    """`board`'s devicetree, from the stored ones when the build uses the board and
+    Zephyr unchanged, else from Zephyr's dts step. Raises DtsReadError."""
+    if (zip_path := _stock_zip()) is not None:
+        try:
+            if (edt := stored_edt(zip_path, board)) is not None:
+                return edt
+        except DtsReadError as err:
+            _LOGGER.warning(
+                "Can't use the stored devicetree of board %s, so ESPHome reads it "
+                "from Zephyr: %s",
+                board,
+                err,
+            )
+    return reuse_or_build_edt(board)
+
+
+def reuse_or_build_edt(board: str, cmake_args: Sequence[str] = ()) -> Any:
     """Run Zephyr's dts CMake module for `board` as its build does, with the SDK's
     compiler, and load the edt.pickle it writes; the last run's when none of its
-    inputs changed. Raises _DtsReadError."""
+    inputs changed. `cmake_args` are extra ones. Raises DtsReadError."""
     # build_workspace raises without a variant
     python, framework_path = get_build_paths(*build_workspace())
     zephyr_base = framework_path / "zephyr"
@@ -104,6 +260,7 @@ def _reuse_or_build_edt(board: str) -> Any:
         str(python.with_name(f"cmake{python.suffix}")),
         f"-DBOARD={board}",
         f"-DWEST_PYTHON={python}",
+        *cmake_args,
         "-S",
         str(app_dir),
         "-B",
@@ -136,19 +293,17 @@ def _reuse_or_build_edt(board: str) -> Any:
     ) is None:
         try:
             return _read_edt(edt_pickle)
-        except _DtsReadError as err:
+        except DtsReadError as err:
             reason = str(err)
     # Seconds on a slow machine, so the user sees why
     _LOGGER.info("Reading the devicetree of board %s: %s", board, reason)
     try:
-        # A run that doesn't finish must leave nothing to reuse or read
-        args_file.unlink(missing_ok=True)
-        edt_pickle.unlink(missing_ok=True)
+        _forget_last_run(build_dir)
         app_dir.mkdir(parents=True, exist_ok=True)
         # Zephyr's configuration_files.cmake stops without one
         (app_dir / "prj.conf").touch()
     except OSError as exc:
-        raise _DtsReadError(f"can't prepare the run: {exc}") from exc
+        raise DtsReadError(f"can't prepare the run: {exc}") from exc
     _run_dts_step(cmd, env, framework_path)
     edt = _read_edt(edt_pickle)
     try:
@@ -161,19 +316,13 @@ def _reuse_or_build_edt(board: str) -> Any:
             err,
         )
         return edt
-    try:
-        # The input list too: a file that is gone has no time to compare
-        write_file(args_file, json.dumps({**run_args, _INPUTS: inputs}))
-    except EsphomeError as err:
-        # Only costs the next build a rerun
-        _LOGGER.warning(
-            "%s (%s); the next build reads the devicetree again", err, err.__cause__
-        )
+    # The input list too: a file that is gone has no time to compare
+    _save_run(args_file, json.dumps({**run_args, _INPUTS: inputs}))
     return edt
 
 
 def _run_dts_step(cmd: list[str], env: dict[str, str], cwd: Path) -> None:
-    """Run Zephyr's dts CMake module. Raises _DtsReadError."""
+    """Run Zephyr's dts CMake module or its gen_edt.py. Raises DtsReadError."""
     try:
         result = subprocess.run(  # noqa: S603
             cmd,
@@ -186,9 +335,9 @@ def _run_dts_step(cmd: list[str], env: dict[str, str], cwd: Path) -> None:
             timeout=_DTS_STEP_TIMEOUT,
         )
     except subprocess.TimeoutExpired as exc:
-        raise _DtsReadError("Zephyr's devicetree step timed out") from exc
+        raise DtsReadError("Zephyr's devicetree step timed out") from exc
     except OSError as exc:
-        raise _DtsReadError(f"can't run CMake: {exc}") from exc
+        raise DtsReadError(f"can't run {cmd[0]}: {exc}") from exc
     stderr = "\n".join(
         line
         for line in result.stderr.splitlines()
@@ -199,21 +348,21 @@ def _run_dts_step(cmd: list[str], env: dict[str, str], cwd: Path) -> None:
         detail = stderr or "\n".join(
             result.stdout.strip().splitlines()[-_STDOUT_TAIL_LINES:]
         )
-        raise _DtsReadError(detail or f"CMake exit code {result.returncode}")
+        raise DtsReadError(detail or f"exit code {result.returncode}")
     if stderr:
         # The devicetree's warnings; the firmware build prints them again
         _LOGGER.debug("Zephyr's devicetree step: %s", stderr)
 
 
 def _read_edt(edt_pickle: Path) -> Any:
-    """Unpickle the EDT that Zephyr's gen_edt.py wrote. Raises _DtsReadError."""
+    """Unpickle the EDT that Zephyr's gen_edt.py wrote. Raises DtsReadError."""
     try:
         with edt_pickle.open("rb") as f:
             # Written by Zephyr's own gen_edt.py
             return pickle.load(f)  # noqa: S301
     except Exception as exc:  # noqa: BLE001
         # Any failure means the file can't be used; pickle raises many types
-        raise _DtsReadError(f"can't read {edt_pickle}: {exc}") from exc
+        raise DtsReadError(f"can't read {edt_pickle}: {exc}") from exc
 
 
 def _input_files(out_dir: Path, app_dir: Path) -> list[Path]:
@@ -227,7 +376,7 @@ def _input_files(out_dir: Path, app_dir: Path) -> list[Path]:
     if not target.endswith(":") or not sources:
         raise ValueError(f"{_DTS_DEPS} lists no sources")
     bindings = (out_dir / _BINDINGS_USED).read_text(encoding="utf-8").splitlines()
-    board_dirs = _board_dirs(out_dir.parent / _BUILD_INFO)
+    board_dirs = read_board_dirs(out_dir.parent / BUILD_INFO)
     # Zephyr only reads the main folder's, and only when they exist
     board_cmake = [
         path for name in _BOARD_CMAKE if (path := board_dirs[0] / name).is_file()
@@ -240,7 +389,7 @@ def _input_files(out_dir: Path, app_dir: Path) -> list[Path]:
     ]
 
 
-def _board_dirs(build_info: Path) -> list[Path]:
+def read_board_dirs(build_info: Path) -> list[Path]:
     """The board's folders, main one first, from Zephyr's build_info.yml. Raises
     OSError or ValueError."""
     try:
@@ -248,13 +397,13 @@ def _board_dirs(build_info: Path) -> list[Path]:
             "path"
         ]
     except (yaml.YAMLError, TypeError, KeyError) as err:
-        raise ValueError(f"{_BUILD_INFO} lists no board folder: {err!r}") from err
+        raise ValueError(f"{BUILD_INFO} lists no board folder: {err!r}") from err
     if (
         not isinstance(dirs, list)
         or not dirs
         or not all(isinstance(d, str) for d in dirs)
     ):
-        raise ValueError(f"{_BUILD_INFO} lists no board folder")
+        raise ValueError(f"{BUILD_INFO} lists no board folder")
     return [Path(d) for d in dirs]
 
 
@@ -311,8 +460,8 @@ def _get_edt(board: str) -> Any:
         raise EsphomeError("This build has no Zephyr variant, so no devicetree to read")
     if board not in cache:
         try:
-            cache[board] = _reuse_or_build_edt(board)
-        except _DtsReadError as err:
+            cache[board] = _stored_or_live_edt(board)
+        except DtsReadError as err:
             raise EsphomeError(
                 f"Can't read the devicetree of board {board!r}: {err}"
             ) from err

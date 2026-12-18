@@ -12,6 +12,7 @@ import sys
 import time
 from types import ModuleType, SimpleNamespace
 from typing import Any
+import zipfile
 
 import pytest
 
@@ -22,18 +23,27 @@ from esphome.components.zephyr.const import (
     KEY_ZEPHYR,
 )
 from esphome.components.zephyr.dts_lookup import (
+    DtsReadError,
     _bus_node_labels,
     _cached_for_board,
-    _DtsReadError,
     _get_edt,
     _load_edtlib,
+    _stock_zip,
+    devicetree_zip,
     get_console_uart_label,
     get_rng_node_label,
     get_watchdog_node_label,
     resolve_uart_node_label,
 )
 from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
-from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
+import esphome.config_validation as cv
+from esphome.const import (
+    CONF_ENVIRONMENT_VARIABLES,
+    CONF_ESPHOME,
+    KEY_CORE,
+    KEY_FRAMEWORK_VERSION,
+    KEY_TARGET_PLATFORM,
+)
 from esphome.core import CORE, EsphomeError
 
 BOARD = "xiao_stm32c5"
@@ -102,6 +112,7 @@ class _Step:
         monkeypatch.setattr(dts_lookup, "install_toolchain", self._install)
         monkeypatch.setattr(dts_lookup, "_load_edtlib", self.edtlib_bases.append)
         monkeypatch.setattr(subprocess, "run", self._run)
+        monkeypatch.setattr(dts_lookup, "_stock_zip", lambda: None)
 
     def _install(self, framework_path: Path, toolchain: str) -> Path:
         self.installed.append((framework_path, toolchain))
@@ -111,7 +122,12 @@ class _Step:
         self.calls.append((cmd, kwargs))
         if self.raises is not None:
             raise self.raises
-        if self.edt is not None:
+        if "-B" not in cmd:
+            # gen_edt.py on a stored devicetree
+            if self.edt is not None:
+                out_file = Path(cmd[cmd.index("--edt-pickle-out") + 1])
+                out_file.write_bytes(pickle.dumps(self.edt))
+        elif self.edt is not None:
             out = Path(cmd[cmd.index("-B") + 1]) / "zephyr"
             out.mkdir(parents=True, exist_ok=True)
             data = self.edt if isinstance(self.edt, bytes) else pickle.dumps(self.edt)
@@ -173,6 +189,13 @@ def test_get_edt_runs_zephyrs_dts_step(step: _Step) -> None:
     assert step.installed == [(step.workspace, TOOLCHAIN)]
     # Before unpickling: edt.pickle's classes come from the workspace's edtlib
     assert step.edtlib_bases == [step.workspace / "zephyr"]
+
+
+def test_extra_cmake_arguments_come_before_the_script(step: _Step) -> None:
+    """CMake ignores options after -P <script>."""
+    dts_lookup.reuse_or_build_edt(BOARD, ["--trace-expand"])
+    [(cmd, _)] = step.calls
+    assert cmd.index("--trace-expand") < cmd.index("-P")
 
 
 def test_get_edt_with_a_relative_build_path(
@@ -299,9 +322,9 @@ def _stale_pickle(step: _Step) -> None:
     ("setup", "message"),
     [
         (_timeout, "Zephyr's devicetree step timed out"),
-        (_no_cmake, "can't run CMake: no cmake"),
+        (_no_cmake, "can't run .*cmake: no cmake"),
         (_cmake_error, "CMake Error: Invalid BOARD"),
-        (_silent_failure, "CMake exit code 2"),
+        (_silent_failure, "exit code 2"),
         (_stdout_only_failure, "line 3\nline 4\n(.|\n)*line 12$"),
         pytest.param(
             _denied("unlink"), "can't prepare the run: denied", id="unlink_denied"
@@ -664,6 +687,291 @@ def test_get_edt_without_a_variant() -> None:
 # ---------------------------------------------------------------------------
 
 
+STORED_VERSION = "4.5.0"
+STORED_FILES = {
+    "zephyr.dts.pre": '# 1 "@WORKSPACE@/zephyr/boards/x.dts"\n/ { };\n',
+    "gen_edt.json": json.dumps(["--bindings-dirs", "@WORKSPACE@/zephyr/dts/bindings"]),
+    "build_info.yml": json.dumps(
+        {"cmake": {"board": {"path": ["@WORKSPACE@/zephyr/boards/x"]}}}
+    ),
+}
+
+
+class _Stored:
+    """A zip of stored devicetrees that the build may use."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.write()
+
+    def write(self, index: Any = None, **changes: str | None) -> None:
+        """Write the zip with BOARD's files, some changed or, when None, left out."""
+        files = STORED_FILES | {
+            name.replace("__", "."): text for name, text in changes.items()
+        }
+        if index is None:
+            index = {"version": STORED_VERSION, "format": 1, "boards": [BOARD]}
+        with zipfile.ZipFile(self.path, "w") as stored:
+            stored.writestr("index.json", json.dumps(index))
+            for name, text in files.items():
+                if text is not None:
+                    stored.writestr(f"{BOARD}/{name}", text)
+
+
+@pytest.fixture
+def stored(step: _Step, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Stored:
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: cv.Version.parse(STORED_VERSION)}
+    result = _Stored(tmp_path / "stored.zip")
+    monkeypatch.setattr(dts_lookup, "_stock_zip", lambda: result.path)
+    return result
+
+
+def _programs(step: _Step) -> list[str]:
+    """What each run started: CMake for the live read, gen_edt.py for a stored one."""
+    return ["cmake" if "-B" in cmd else Path(cmd[1]).name for cmd, _ in step.calls]
+
+
+def test_get_edt_uses_the_stored_devicetree(step: _Step, stored: _Stored) -> None:
+    """Zephyr's own gen_edt.py reads it, with the paths of this workspace."""
+    assert _get_edt(BOARD) == {"nodes": 1}
+
+    build_dir = CORE.relative_build_path(".zephyr_dts")
+    workspace = step.workspace.as_posix()
+    [(cmd, kwargs)] = step.calls
+    assert cmd == [
+        str(step.python),
+        str(step.gen_edt),
+        "--dts",
+        str(build_dir / "zephyr" / "zephyr.dts.pre"),
+        "--dts-out",
+        str(build_dir / "zephyr" / "zephyr.dts"),
+        "--edt-pickle-out",
+        str(build_dir / "zephyr" / "edt.pickle"),
+        "--bindings-dirs",
+        f"{workspace}/zephyr/dts/bindings",
+    ]
+    assert kwargs["cwd"] == step.workspace
+    assert (build_dir / "zephyr" / "zephyr.dts.pre").read_text() == (
+        f'# 1 "{workspace}/zephyr/boards/x.dts"\n/ {{ }};\n'
+    )
+    # Where the live read leaves it
+    assert dts_lookup.read_board_dirs(build_dir / "build_info.yml") == [
+        step.workspace / "zephyr" / "boards" / "x"
+    ]
+    # Before unpickling: edt.pickle's classes come from the workspace's edtlib
+    assert step.edtlib_bases == [step.workspace / "zephyr"]
+
+
+def test_get_edt_in_a_workspace_with_a_quote_in_its_path(
+    step: _Step, stored: _Stored
+) -> None:
+    """Such as a data folder named so; JSON and line markers need it escaped."""
+    workspace = Path('/my "x" dir')
+    step.monkeypatch.setattr(
+        dts_lookup, "get_build_paths", lambda *_: (step.python, workspace)
+    )
+    assert _get_edt(BOARD) == {"nodes": 1}
+    [(cmd, _)] = step.calls
+    assert cmd[-1] == f"{workspace.as_posix()}/zephyr/dts/bindings"
+    dts = CORE.relative_build_path(".zephyr_dts") / "zephyr" / "zephyr.dts.pre"
+    assert dts.read_text().startswith('# 1 "/my \\"x\\" dir/zephyr/boards/x.dts"')
+
+
+def test_get_edt_reuses_the_last_stored_run(step: _Step, stored: _Stored) -> None:
+    _get_edt(BOARD)
+    step.edt = {"nodes": "not read"}
+    assert _second_build() == {"nodes": 1}
+    assert len(step.calls) == 1
+
+
+def _other_dts(step: _Step, stored: _Stored) -> None:
+    stored.write(zephyr__dts__pre="/ { changed; };")
+
+
+def _other_args(step: _Step, stored: _Stored) -> None:
+    stored.write(gen_edt__json='["--edtlib-Werror"]')
+
+
+def _lost_pickle(step: _Step, stored: _Stored) -> None:
+    (_out_dir() / "edt.pickle").unlink()
+
+
+def _damaged_pickle(step: _Step, stored: _Stored) -> None:
+    (_out_dir() / "edt.pickle").write_bytes(b"not a pickle")
+
+
+@pytest.mark.parametrize(
+    "change", [_other_dts, _other_args, _lost_pickle, _damaged_pickle]
+)
+def test_get_edt_reruns_for_another_stored_devicetree(
+    step: _Step, stored: _Stored, change: Callable[[_Step, _Stored], None]
+) -> None:
+    _get_edt(BOARD)
+    change(step, stored)
+    step.edt = {"nodes": 2}
+    assert _second_build() == {"nodes": 2}
+    assert _programs(step) == ["gen_edt.py"] * 2
+
+
+def test_get_edt_reads_a_board_that_is_not_stored(
+    step: _Step, stored: _Stored, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Such as a board of the user's own; nothing is wrong, so no warning."""
+    _get_edt("my_board")
+    assert _programs(step) == ["cmake"]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def _damaged_data(stored: _Stored) -> None:
+    """The zip opens, but the compressed index in it can't be unpacked."""
+    with zipfile.ZipFile(stored.path, "w", zipfile.ZIP_DEFLATED) as damaged:
+        damaged.writestr("index.json", "x" * 100)
+        start = damaged.getinfo("index.json").header_offset + 30 + len("index.json")
+    data = bytearray(stored.path.read_bytes())
+    data[start] = 0xFF
+    stored.path.write_bytes(data)
+
+
+def _index(**changes: Any) -> Callable[[_Stored], None]:
+    index = {"version": STORED_VERSION, "format": 1, "boards": [BOARD]} | changes
+    return lambda stored: stored.write(index)
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        pytest.param(
+            lambda stored: stored.path.write_bytes(b"PK"), "BadZipFile", id="no_zip"
+        ),
+        pytest.param(lambda stored: stored.path.unlink(), "FileNotFound", id="gone"),
+        pytest.param(_damaged_data, "error('Error -3", id="damaged_data"),
+        pytest.param(_index(version="4.4.0"), "(1, '4.4.0'), not", id="version"),
+        pytest.param(_index(format=2), "(2, '4.5.0'), not", id="format"),
+        pytest.param(lambda stored: stored.write([]), "TypeError", id="index"),
+        pytest.param(
+            lambda stored: stored.write(gen_edt__json=None), "KeyError", id="file_gone"
+        ),
+        pytest.param(
+            lambda stored: stored.write(gen_edt__json="{x"),
+            "can't read gen_edt.json",
+            id="damaged_args",
+        ),
+    ],
+)
+def test_get_edt_reads_live_when_the_zip_is_unusable(
+    step: _Step,
+    stored: _Stored,
+    caplog: pytest.LogCaptureFixture,
+    damage: Callable[[_Stored], None],
+    reason: str,
+) -> None:
+    """The user is told why the slower read runs."""
+    damage(stored)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert _programs(step) == ["cmake"]
+    assert f"Can't use the stored devicetree of board {BOARD}" in caplog.text
+    assert reason in caplog.text
+
+
+def test_get_edt_reads_live_when_gen_edt_fails(
+    step: _Step, stored: _Stored, caplog: pytest.LogCaptureFixture
+) -> None:
+    run = step._run
+
+    def _fail_gen_edt(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        result = run(cmd, **kwargs)
+        if "-B" in cmd:
+            return result
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="devicetree error")
+
+    step.monkeypatch.setattr(subprocess, "run", _fail_gen_edt)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert _programs(step) == ["gen_edt.py", "cmake"]
+    assert "devicetree error" in caplog.text
+
+
+def test_get_edt_reads_live_when_the_stored_run_cant_be_prepared(
+    step: _Step, stored: _Stored, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_text = Path.write_text
+
+    def _denied_dts(path: Path, *args: Any, **kwargs: Any) -> int:
+        if path.name == "zephyr.dts.pre":
+            raise PermissionError("denied")
+        return write_text(path, *args, **kwargs)
+
+    step.monkeypatch.setattr(Path, "write_text", _denied_dts)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert _programs(step) == ["cmake"]
+    assert "can't prepare the run: denied" in caplog.text
+
+
+def test_get_edt_switching_between_stored_and_live(
+    step: _Step, stored: _Stored
+) -> None:
+    """Both write the same edt.pickle, so neither may take the other's for its own."""
+    zip_path = stored.path
+    for path, edt in ((zip_path, 1), (None, 2), (zip_path, 3), (None, 4)):
+        step.monkeypatch.setattr(dts_lookup, "_stock_zip", lambda path=path: path)
+        step.edt = {"nodes": edt}
+        assert _second_build() == {"nodes": edt}
+    assert _programs(step) == ["gen_edt.py", "cmake"] * 2
+
+
+def test_get_edt_when_the_stored_run_cant_be_saved(
+    step: _Step, stored: _Stored, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The devicetree is still returned; only the next build pays a rerun."""
+
+    def _fail(path: Path, text: str) -> None:
+        raise EsphomeError(f"Could not write file at {path}") from OSError("disk full")
+
+    step.monkeypatch.setattr(dts_lookup, "write_file", _fail)
+    assert _get_edt(BOARD) == {"nodes": 1}
+    assert "disk full); the next build reads the devicetree again" in caplog.text
+    _second_build()
+    assert _programs(step) == ["gen_edt.py"] * 2
+
+
+def test_devicetree_zip() -> None:
+    components = Path(dts_lookup.__file__).parent.parent
+    assert devicetree_zip("stm32", "zephyr", "4.5.0") == (
+        components / "stm32" / "zephyr_variants" / "zephyr_4.5.0_devicetree.zip"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "environment", "found"),
+    [
+        ("4.5.0", {}, True),
+        ("4.6.0", {}, False),
+        # Zephyr reads many of its settings from the environment
+        ("4.5.0", {"EXTRA_DTC_OVERLAY_FILE": "my.overlay"}, False),
+    ],
+)
+def test_stock_zip(
+    step: _Step,
+    tmp_path: Path,
+    version: str,
+    environment: dict[str, str],
+    found: bool,
+) -> None:
+    """Only for a Zephyr with stored devicetrees that nothing changes."""
+
+    def _zip(platform: str, framework_type: str, version: str) -> Path:
+        return tmp_path / f"{platform}_{framework_type}_{version}.zip"
+
+    _zip("stm32", "zephyr", "4.5.0").touch()
+    step.monkeypatch.setattr(dts_lookup, "devicetree_zip", _zip)
+    CORE.data[KEY_CORE] = {
+        KEY_TARGET_PLATFORM: "stm32",
+        KEY_FRAMEWORK_VERSION: cv.Version.parse(version),
+    }
+    _configured_env().update(environment)
+    expected = _zip("stm32", "zephyr", "4.5.0") if found else None
+    assert _stock_zip() == expected
+
+
 def _edtlib_src(base: Path) -> Path:
     src = base / "scripts" / "dts" / "python-devicetree" / "src"
     src.mkdir(parents=True)
@@ -693,12 +1001,12 @@ def test_load_edtlib_with_a_broken_copy(
     _edtlib_src(tmp_path)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(sys, "modules", dict(sys.modules))
-    with pytest.raises(_DtsReadError, match="can't load edtlib from .*: "):
+    with pytest.raises(DtsReadError, match="can't load edtlib from .*: "):
         _load_edtlib(tmp_path)
 
 
 def test_load_edtlib_without_the_workspace_copy(tmp_path: Path) -> None:
-    with pytest.raises(_DtsReadError, match="has no devicetree library"):
+    with pytest.raises(DtsReadError, match="has no devicetree library"):
         _load_edtlib(tmp_path)
 
 
