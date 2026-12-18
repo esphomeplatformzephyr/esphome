@@ -624,6 +624,46 @@ def install_local_framework(env_python_path: Path, checkout: Path, name: str) ->
 
 # In the penv, so a venv rebuild removes it; nrf52's name, so its installs keep theirs
 _ZEPHYR_REQS_MARKER = ".zephyr_reqs_ready"
+_ESPRESSIF_REQS_MARKER = ".espressif_reqs_ready"
+
+
+def _ensure_requirements(
+    python_env_path: Path,
+    requirements: Path,
+    marker: str,
+    venv_rebuilt: bool,
+    name: str,
+    label: str,
+) -> None:
+    """Install a requirements file of the workspace into the penv unless current."""
+    sentinel = python_env_path / marker
+    if (
+        not venv_rebuilt
+        and sentinel.exists()
+        and requirements.stat().st_mtime <= sentinel.stat().st_mtime
+    ):
+        return
+    _LOGGER.info("Installing %s requirements ...", name)
+    env_python_path = get_python_env_executable_path(python_env_path, "python")
+    cmd = [str(env_python_path), "-m", "pip", "install", "-r", str(requirements)]
+    if not run_command_ok(cmd):
+        raise EsphomeError(f"Install {name} requirements for {label} failure")
+    sentinel.touch()
+
+
+def ensure_espressif_requirements(
+    python_env_path: Path, framework_path: Path, venv_rebuilt: bool, label: str
+) -> None:
+    """Install hal_espressif's Python requirements (esptool, which Zephyr's CMake needs
+    for every Espressif chip) into the penv unless current."""
+    _ensure_requirements(
+        python_env_path,
+        framework_path / "modules/hal/espressif/zephyr/requirements.txt",
+        _ESPRESSIF_REQS_MARKER,
+        venv_rebuilt,
+        "Espressif",
+        label,
+    )
 
 
 def ensure_zephyr_requirements(
@@ -643,17 +683,13 @@ def ensure_zephyr_requirements(
     zephyr_reqs = (
         (zephyr_dir or framework_path / "zephyr") / "scripts" / "requirements.txt"
     )
-    sentinel = python_env_path / _ZEPHYR_REQS_MARKER
-    if (
-        venv_rebuilt
-        or not sentinel.exists()
-        or zephyr_reqs.stat().st_mtime > sentinel.stat().st_mtime
-    ):
-        _LOGGER.info("Installing Zephyr requirements ...")
-        env_python_path = get_python_env_executable_path(python_env_path, "python")
-        cmd = [str(env_python_path), "-m", "pip", "install", "-r", str(zephyr_reqs)]
-        if not run_command_ok(cmd):
-            raise EsphomeError(f"Install Zephyr requirements for {label} failure")
-        sentinel.touch()
+    _ensure_requirements(
+        python_env_path,
+        zephyr_reqs,
+        _ZEPHYR_REQS_MARKER,
+        venv_rebuilt,
+        "Zephyr",
+        label,
+    )
     # Every build, as a pip install can put the faulting file back
     patch_pyocd_nrf54lm20a_flash_algo(python_env_path)

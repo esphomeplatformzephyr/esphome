@@ -14,6 +14,7 @@ import pytest
 from esphome.components.zephyr import framework_helpers
 from esphome.components.zephyr.framework_helpers import (
     FrameworkSource,
+    ensure_espressif_requirements,
     ensure_venv,
     ensure_zephyr_requirements,
     fetch_missing_west_projects,
@@ -657,6 +658,23 @@ def test_ensure_zephyr_requirements_raises_when_pip_fails(
         _ensure_zephyr_requirements(tmp_path)
 
     assert not (tmp_path / "penv" / ".zephyr_reqs_ready").exists()
+
+
+def test_ensure_espressif_requirements(tmp_path: Path) -> None:
+    """hal_espressif's own list is installed once, with its own marker."""
+    reqs = tmp_path / "sdk/modules/hal/espressif/zephyr/requirements.txt"
+    reqs.parent.mkdir(parents=True)
+    reqs.write_text("esptool>=5.3.0\n")
+    penv = tmp_path / "penv"
+    penv.mkdir()
+
+    with patch.object(framework_helpers, "run_command_ok", return_value=True) as pip:
+        for _ in range(2):
+            ensure_espressif_requirements(penv, tmp_path / "sdk", False, "v1")
+
+    pip.assert_called_once()
+    assert pip.call_args.args[0][-2:] == ["-r", str(reqs)]
+    assert [p.name for p in penv.iterdir()] == [".espressif_reqs_ready"]
 
 
 PIN: str = "0123456789abcdef0123456789abcdef01234567"

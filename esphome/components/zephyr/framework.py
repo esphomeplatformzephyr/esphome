@@ -35,6 +35,7 @@ from esphome.types import ConfigType
 from .build_zephyr import add_ccache_env
 from .const import COMMIT_SHA_RE, KEY_SDK_SOURCE_RESOLVED_REF
 from .framework_helpers import (
+    ensure_espressif_requirements,
     ensure_venv,
     ensure_zephyr_requirements,
     fetch_missing_west_projects,
@@ -438,6 +439,8 @@ def _check_and_install(
         ver_tag,
         zephyr_dir=zephyr_dir,
     )
+    if "hal_espressif" in projects:
+        ensure_espressif_requirements(python_env, framework, install_venv, ver_tag)
 
 
 def _install_workspace(

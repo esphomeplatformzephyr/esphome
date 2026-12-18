@@ -282,6 +282,18 @@ def test_installed_workspace_gets_the_patches(tmp_path: Path) -> None:
     west_build.assert_called_once_with(_workspace(tmp_path))
 
 
+@pytest.mark.parametrize(
+    ("project", "installs"), [("hal_espressif", True), ("hal_stm32", False)]
+)
+def test_espressif_requirements_only_for_espressif(
+    tmp_path: Path, project: str, installs: bool
+) -> None:
+    with patch.object(framework, "ensure_espressif_requirements") as ensure:
+        _install(tmp_path, projects=frozenset({project}))
+
+    assert ensure.called is installs
+
+
 def test_rebuilt_venv_keeps_the_workspace(tmp_path: Path) -> None:
     """A rebuilt venv (its interpreter was removed) only gets Zephyr's requirements."""
     _install(tmp_path)
