@@ -118,6 +118,17 @@ TWO = ONE + "  - id: b\n    baud_rate: 9600\n"
             "logger:",
             ["usb_serial"],
         ),
+        # also on RP2, whose 1200 baud touch watches the port, and by name
+        *(
+            (
+                RP2,
+                [_uart("uart0"), _usb("cdc_acm_uart0"), _uart("uart1", "disabled")],
+                ONE + port,
+                "logger:",
+                ["cdc_acm_uart0"],
+            )
+            for port in ("", "    port: USB_CDC\n")
+        ),
         # but not with pins
         (
             ESP32,

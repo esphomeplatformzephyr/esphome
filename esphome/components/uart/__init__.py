@@ -917,9 +917,11 @@ def _zephyr_can_use(board: str, label: str, config: ConfigType) -> bool:
 
     has_pins = CONF_TX_PIN in config or CONF_RX_PIN in config
     if is_usb_uart(board, label):
-        # Another component, such as usb_cdc_acm, may have claimed the port
-        claimed = zephyr_data()["cdc_acm_users"].get(0)
-        return not has_pins and not (claimed and label == zephyr_cdc_acm_label(0))
+        # Another component that reads, such as usb_cdc_acm, may have claimed the port
+        claimed = label == zephyr_cdc_acm_label(0) and any(
+            not user.write_only for user in zephyr_data()["cdc_acm_users"].get(0, [])
+        )
+        return not has_pins and not claimed
     if not has_pins:
         return uart_has_pins(board, label)
     return any(
@@ -1002,7 +1004,8 @@ def _zephyr_uart_to_code(var: cg.MockObj, config: ConfigType) -> None:
         return
     if label == zephyr_cdc_acm_label(0):
         try:
-            zephyr_claim_cdc_acm(0, owner)
+            # The logger is kept off the port above; RP2's 1200 baud touch never reads it
+            zephyr_claim_cdc_acm(0, owner, allow_write_only=True)
         except cv.Invalid as err:
             raise EsphomeError(str(err)) from err
         cg.add_define("USE_UART_ZEPHYR_USB_CDC")
