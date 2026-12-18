@@ -20,7 +20,8 @@ from esphome.components.logger import (
     validate_task_log_buffer_alignment,
 )
 from esphome.components.nrf.const import VARIANT_NRF52
-from esphome.components.zephyr.const import KEY_ZEPHYR
+from esphome.components.zephyr import dts_lookup, zephyr_data
+from esphome.components.zephyr.const import KEY_OVERLAY, KEY_ZEPHYR
 from esphome.config_validation import Invalid
 from esphome.const import (
     CONF_BAUD_RATE,
@@ -28,10 +29,14 @@ from esphome.const import (
     CONF_LOGGER,
     PlatformFramework,
 )
-from esphome.core import CORE
+from esphome.core import CORE, EsphomeError
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
-from tests.unit_tests.components.zephyr.zephyr_state import variant_resolved
+from tests.unit_tests.components.zephyr.zephyr_state import (
+    FakeEdt,
+    FakeNode,
+    variant_resolved,
+)
 
 
 def test_logger_pre_setup_before_other_components(generate_main):
@@ -152,43 +157,136 @@ def test_log_v2_only_on_native_toolchain(
     assert ("CONFIG_LOG_VERSION_2" in sdkconfig) is log_v2
 
 
-def test_nrf52_usb_cdc_leaves_label_to_cpp_fallback(
-    generate_main: Callable[[str | Path], str],
-) -> None:
-    """platform: nrf52 claims CDC port 0; logger_zephyr.cpp falls back to cdc_acm_uart0."""
-    generate_main("tests/component_tests/logger/test_logger_nrf52_usb_cdc.yaml")
-    assert not any(d.name == "LOGGER_CDC_ACM_UART_LABEL" for d in CORE.defines)
+def _zephyr_config(variant: str = VARIANT_NRF52) -> None:
+    CORE.data[KEY_ZEPHYR] = {"variant_resolved": variant_resolved(variant)}
 
 
-def test_any_uart_number_accepted_on_zephyr(
-    set_core_config: SetCoreConfigCallable,
+@pytest.mark.parametrize("value", ["usart2", "USART2", "Usart2"])
+def test_uart_names_are_upper_case_on_zephyr(
+    set_core_config: SetCoreConfigCallable, value: str
 ) -> None:
     set_core_config(PlatformFramework.NRF_ZEPHYR)
-    CORE.data[KEY_ZEPHYR] = {
-        "variant_resolved": variant_resolved(VARIANT_NRF52),
-    }
-    assert uart_selection("uart3") == "UART3"
-    assert uart_selection("UART12") == "UART12"
+    _zephyr_config()
+    assert uart_selection(value) == "USART2"
 
 
-def test_zephyr_uart3_codegen(
+@pytest.mark.parametrize(
+    ("variant", "value", "match"),
+    [
+        (VARIANT_NRF52, "&uart1", "is not a UART name"),
+        (VARIANT_NRF52, "USB_SERIAL_JTAG", "This chip has no USB_SERIAL_JTAG"),
+        ("NRF54L15", "USB_CDC", "This chip has no USB_CDC"),
+    ],
+)
+def test_uart_name_rejected_on_zephyr(
+    set_core_config: SetCoreConfigCallable, variant: str, value: str, match: str
+) -> None:
+    set_core_config(PlatformFramework.NRF_ZEPHYR)
+    _zephyr_config(variant)
+    with pytest.raises(Invalid, match=match):
+        uart_selection(value)
+
+
+_UART1 = FakeNode(["uart1"], ["uart"])
+_USB = FakeNode(
+    ["board_cdc_acm_uart"], ["uart"], compats=["zephyr,cdc-acm-uart"], path="/usb/cdc"
+)
+_RTT = FakeNode(["rtt0"], ["uart"], compats=["segger,rtt-uart"], path="/rtt0")
+
+
+def _use_console(monkeypatch: pytest.MonkeyPatch, console: FakeNode | None) -> None:
+    """A board with three UARTs, `console` being its devicetree's console."""
+    chosen = {"zephyr,console": console} if console is not None else {}
+    edt = FakeEdt([_UART1, _USB, _RTT], chosen)
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+
+
+@pytest.mark.parametrize(
+    ("console", "port", "selection"),
+    [(_UART1, "UART1", "UART0"), (_USB, "USB_CDC", "USB_CDC"), (_RTT, "RTT0", "UART0")],
+)
+def test_zephyr_default_is_the_boards_console(
+    monkeypatch: pytest.MonkeyPatch,
+    generate_main: Callable[[str | Path], str],
+    console: FakeNode,
+    port: str,
+    selection: str,
+) -> None:
+    _use_console(monkeypatch, console)
+    generate_main("tests/component_tests/logger/test_logger_zephyr_default.yaml")
+    defines = {d.name: str(d.value) for d in CORE.defines}
+    assert defines["ESPHOME_LOGGER_UART_NAME"] == f'"{port}"'
+    assert f"USE_LOGGER_UART_SELECTION_{selection}" in defines
+    assert ("USE_LOGGER_ZEPHYR_CDC_LOOP" in defines) is (port == "USB_CDC")
+    data = zephyr_data()
+    assert (0 in data["cdc_acm_users"]) is (port == "USB_CDC")
+    # The devicetree names it already
+    assert "zephyr,console" not in "".join(data[KEY_OVERLAY].values())
+
+
+def test_zephyr_wait_for_cdc_with_default_uart(
     monkeypatch: pytest.MonkeyPatch, generate_main: Callable[[str | Path], str]
 ) -> None:
-    """UART2 and up have no UART_SELECTION_* on Zephyr and map to the UART0 default."""
-    from esphome.components import zephyr  # noqa: PLC0415
+    _use_console(monkeypatch, _USB)
+    generate_main("tests/component_tests/logger/test_logger_zephyr_wait_for_cdc.yaml")
+    assert "USE_LOGGER_WAIT_FOR_CDC" in {d.name for d in CORE.defines}
 
-    # Resolve UART<n> to uart<n> without reading the board's devicetree
-    monkeypatch.setattr(
-        zephyr,
-        "resolve_uart_node_label",
-        lambda board, hw_uart: hw_uart.lower(),
-    )
+
+def test_zephyr_wait_for_cdc_needs_a_usb_console(
+    monkeypatch: pytest.MonkeyPatch, generate_main: Callable[[str | Path], str]
+) -> None:
+    _use_console(monkeypatch, _UART1)
+    with pytest.raises(EsphomeError, match="wait_for_cdc requires .* uses UART1"):
+        generate_main(
+            "tests/component_tests/logger/test_logger_zephyr_wait_for_cdc.yaml"
+        )
+
+
+def test_zephyr_default_needs_a_console(
+    monkeypatch: pytest.MonkeyPatch, generate_main: Callable[[str | Path], str]
+) -> None:
+    _use_console(monkeypatch, None)
+    with pytest.raises(
+        EsphomeError, match="has no console UART; .* one of USB_CDC, BOARD_CDC_ACM_UART"
+    ):
+        generate_main("tests/component_tests/logger/test_logger_zephyr_default.yaml")
+
+
+def test_zephyr_default_usb_console_conflict(
+    monkeypatch: pytest.MonkeyPatch, generate_main: Callable[[str | Path], str]
+) -> None:
+    """Validation can't see that the logger's default is the USB port."""
+    _use_console(monkeypatch, _USB)
+    with (
+        patch(
+            "esphome.components.zephyr.zephyr_claim_cdc_acm",
+            side_effect=Invalid("port 0 is used by both"),
+        ),
+        pytest.raises(EsphomeError, match="board's console, USB_CDC: port 0 is used"),
+    ):
+        generate_main("tests/component_tests/logger/test_logger_zephyr_default.yaml")
+
+
+def test_zephyr_named_uart_becomes_the_console(
+    monkeypatch: pytest.MonkeyPatch, generate_main: Callable[[str | Path], str]
+) -> None:
+    edt = FakeEdt([_UART1, FakeNode(["uart3"], ["uart"])], {"zephyr,console": _UART1})
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
     generate_main("tests/component_tests/logger/test_logger_zephyr_uart3.yaml")
     defines = {d.name: str(d.value) for d in CORE.defines}
-    assert defines["LOGGER_UART_NODE_LABEL"] == "uart3"
     assert "USE_LOGGER_UART_SELECTION_UART0" in defines
-    assert defines["ESPHOME_LOGGER_UART_NAME"] == '"uart3"'
-    assert [d.name for d in CORE.defines].count("ESPHOME_LOGGER_UART_NAME") == 1
+    assert defines["ESPHOME_LOGGER_UART_NAME"] == '"UART3"'
+    overlay = "".join(zephyr_data()[KEY_OVERLAY].values())
+    assert '&uart3 { status = "okay";};' in overlay
+    assert "zephyr,console = &uart3;" in overlay
+
+
+def test_zephyr_unknown_uart_names_the_boards(
+    monkeypatch: pytest.MonkeyPatch, generate_main: Callable[[str | Path], str]
+) -> None:
+    _use_console(monkeypatch, _UART1)
+    with pytest.raises(EsphomeError, match="no 'UART3'.*UART1"):
+        generate_main("tests/component_tests/logger/test_logger_zephyr_uart3.yaml")
 
 
 @pytest.mark.parametrize("value", ["rtt0", "Rtt2", "RAM", "semihost"])
@@ -238,9 +336,8 @@ def test_zephyr_rtt_codegen(generate_main: Callable[[str | Path], str]) -> None:
 
     generate_main("tests/component_tests/logger/test_logger_zephyr_rtt.yaml")
     defines = {d.name: str(d.value) for d in CORE.defines}
-    assert defines["LOGGER_UART_NODE_LABEL"] == "rtt0"
     assert "USE_LOGGER_UART_SELECTION_UART0" in defines
-    assert defines["ESPHOME_LOGGER_UART_NAME"] == '"rtt0"'
+    assert defines["ESPHOME_LOGGER_UART_NAME"] == '"RTT0"'
     assert [d.name for d in CORE.defines].count("ESPHOME_LOGGER_UART_NAME") == 1
     assert "USE_LOGGER_PRINTK" not in defines
     prj_conf = zephyr_data()[KEY_PRJ_CONF][""]
@@ -261,7 +358,6 @@ def test_zephyr_semihost_codegen(generate_main: Callable[[str | Path], str]) -> 
     assert "USE_LOGGER_UART_SELECTION_UART0" in defines
     assert defines["ESPHOME_LOGGER_UART_NAME"] == '"SEMIHOST"'
     assert [d.name for d in CORE.defines].count("ESPHOME_LOGGER_UART_NAME") == 1
-    assert "LOGGER_UART_NODE_LABEL" not in defines
     prj_conf = zephyr_data()[KEY_PRJ_CONF][""]
     for option in ("CONSOLE", "PRINTK", "SEMIHOST", "SEMIHOST_CONSOLE"):
         assert prj_conf[f"CONFIG_{option}"] == (True, True)
@@ -285,16 +381,6 @@ def test_zephyr_rtt_reuses_board_node(
     overlay = "".join(zephyr_data()[KEY_OVERLAY].values())
     assert '&rtt0 { status = "okay"; };' in overlay
     assert "rtt0: rtt0" not in overlay
-
-
-def test_rtt3_not_a_logger_keyword(set_core_config: SetCoreConfigCallable) -> None:
-    """Channel 3 needs SEGGER's buffer counts raised; it is only reachable as "&rtt3"."""
-    set_core_config(PlatformFramework.NRF_ZEPHYR)
-    CORE.data[KEY_ZEPHYR] = {
-        "variant_resolved": variant_resolved(VARIANT_NRF52),
-    }
-    with pytest.raises(Invalid):
-        uart_selection("RTT3")
 
 
 @pytest.mark.parametrize(

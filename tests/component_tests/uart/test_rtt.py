@@ -80,9 +80,8 @@ def test_logger_and_bus_on_separate_channels(
     assert "DEVICE_DT_GET_OR_NULL(DT_NODELABEL(rtt1))" in main_cpp
     # RTT has no pins, so dump_config shows none
     assert "rtt_bus->set_tx_pin_name(" not in main_cpp
-    defines = {d.name: str(d.value) for d in CORE.defines}
-    assert defines["LOGGER_UART_NODE_LABEL"] == "rtt0"
     overlay = "".join(zephyr_data()[KEY_OVERLAY].values())
+    assert "zephyr,console = &rtt0;" in overlay
     assert 'rtt0: rtt0 { compatible = "segger,rtt-uart"; }' in overlay
     assert 'rtt1: rtt1 { compatible = "segger,rtt-uart"; }' in overlay
     prj_conf = zephyr_data()[KEY_PRJ_CONF][""]

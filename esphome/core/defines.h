@@ -1318,7 +1318,7 @@
 #define USE_LOGGER_WAIT_FOR_CDC
 #endif
 
-// Other Zephyr RTOS chips log on a UART resolved to LOGGER_UART_NODE_LABEL, marked UART0
+// Other Zephyr RTOS chips log on the devicetree's console UART, marked UART0
 #if defined(USE_ZEPHYR) && !defined(USE_NRF52) && !defined(ESPHOME_LOGGER_UART_SELECTION)
 #define USE_LOGGER_UART_SELECTION_UART0
 #define ESPHOME_LOGGER_UART_NAME "UART0"

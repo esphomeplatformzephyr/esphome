@@ -1,0 +1,9 @@
+esphome:
+  name: test
+
+nrf:
+  variant: NRF52
+  board: adafruit_feather_nrf52840
+
+logger:
+  wait_for_cdc: true

@@ -717,6 +717,24 @@ def resolve_uart_node_label(board: str, hw_uart: str) -> str:
     return label
 
 
+def get_uart_port_name(board: str, label: str) -> str:
+    """The ESPHome name of the UART with devicetree label ``label``: USB_CDC for that
+    port, else the label in upper case."""
+    mapping = _discover_uart_node_labels(board)
+    return next((n for n, node in mapping.items() if node == label), label.upper())
+
+
+def get_console_uart_name(board: str) -> str:
+    """The ESPHome name of the board's ``zephyr,console`` UART. Raises EsphomeError
+    when the board has none."""
+    if (label := get_console_uart_label(board)) is None:
+        raise EsphomeError(
+            f"Board '{board}' has no console UART; set the logger's hardware_uart: to "
+            f"one of {', '.join(_discover_uart_node_labels(board)) or 'none'}"
+        )
+    return get_uart_port_name(board, label)
+
+
 def get_can_controller_labels(board: str) -> list[str]:
     """Return CAN controller node labels (enabled first, then disabled). CAN bindings
     have no ``bus:``; can-controller.yaml gives them ``class: can``."""

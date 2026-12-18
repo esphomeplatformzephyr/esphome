@@ -31,7 +31,14 @@ from esphome.const import (
     PlatformFramework,
     Toolchain,
 )
-from esphome.core import CORE, ID, CoroPriority, Lambda, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    EsphomeError,
+    Lambda,
+    coroutine_with_priority,
+)
 from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -102,14 +109,12 @@ UART_SELECTION_RP2040 = [USB_CDC, UART0, UART1]
 
 UART_SELECTION_NRF52 = [USB_CDC, UART0]
 
-UART_SELECTION_HOST_ZEPHYR = [UART0, UART1, UART2]
-ZEPHYR_UART_RE = re.compile(r"UART[0-9]+")
-# esp32_h2 and esp32_c6 both expose a native USB-Serial/JTAG peripheral as a Zephyr UART
-# device (see the USB_SERIAL_JTAG codegen branch below) -- shared list for both.
-UART_SELECTION_ZEPHYR_ESP32_JTAG = [UART0, UART1, USB_SERIAL_JTAG]
-# nRF52840 and RP2040 both have native USB (same &usbd/zephyr_udc0 peripheral
-# MCUboot's own serial recovery uses) -- see the USB_CDC codegen branch below.
-UART_SELECTION_ZEPHYR_USB_CDC = [UART0, UART1, USB_CDC]
+# On Zephyr RTOS a UART goes by its devicetree label in upper case
+ZEPHYR_UART_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
+# The USB port of each ZephyrVariant.usb_uart_type
+ZEPHYR_USB_UARTS = {"cdc_acm": USB_CDC, "serial_jtag": USB_SERIAL_JTAG}
+# The devicetree's name for USB_SERIAL_JTAG
+ZEPHYR_USB_SERIAL = "USB_SERIAL"
 
 # Read by device-builder
 HARDWARE_UART_TO_UART_SELECTION = {
@@ -244,28 +249,24 @@ def uart_selection(value: Any) -> str:
         from esphome.components.zephyr import (
             RTT_PORTS,
             validate_rtt_port,
-            validate_uart_label_override,
             zephyr_usb_uart_type,
         )
 
-        if (
-            isinstance(value, str)
-            and (override := validate_uart_label_override(value)) is not None
-        ):
-            return override
-        # Any UARTn; resolve_uart_node_label() maps it to the board's real node.
-        if isinstance(value, str) and ZEPHYR_UART_RE.fullmatch(value.upper()):
-            return value.upper()
-        if isinstance(value, str) and value.upper() in RTT_PORTS:
-            return validate_rtt_port(value.upper())
-        if isinstance(value, str) and value.upper() in CONSOLE_BACKENDS:
-            return _console_backend(value.upper())
-        usb_uart_type = zephyr_usb_uart_type()
-        if usb_uart_type == "serial_jtag":
-            return cv.one_of(*UART_SELECTION_ZEPHYR_ESP32_JTAG, upper=True)(value)
-        if usb_uart_type == "cdc_acm":
-            return cv.one_of(*UART_SELECTION_ZEPHYR_USB_CDC, upper=True)(value)
-        return cv.one_of(*UART_SELECTION_HOST_ZEPHYR, upper=True)(value)
+        port = cv.string_strict(value).upper()
+        if port in RTT_PORTS:
+            return validate_rtt_port(port)
+        if port in CONSOLE_BACKENDS:
+            return _console_backend(port)
+        if port in (USB_CDC, USB_SERIAL_JTAG):
+            if ZEPHYR_USB_UARTS.get(zephyr_usb_uart_type()) != port:
+                raise cv.Invalid(f"This chip has no {port}")
+            return port
+        # Code generation checks the name against the board's devicetree
+        if not ZEPHYR_UART_RE.fullmatch(port):
+            raise cv.Invalid(
+                f"'{value}' is not a UART name; use the board's own, such as USART2"
+            )
+        return port
     raise NotImplementedError
 
 
@@ -383,7 +384,11 @@ def validate_task_log_buffer_alignment(value: int) -> int:
 
 
 def validate_wait_for_cdc(config: ConfigType) -> ConfigType:
-    if config.get(CONF_WAIT_FOR_CDC) and config.get(CONF_HARDWARE_UART) != USB_CDC:
+    uart = config.get(CONF_HARDWARE_UART)
+    # _late_logger_init() checks a Zephyr RTOS default, once the devicetree is read
+    if uart == DEFAULT and CORE.using_toolchain_zephyr:
+        return config
+    if config.get(CONF_WAIT_FOR_CDC) and uart != USB_CDC:
         raise cv.Invalid("wait_for_cdc requires hardware_uart: USB_CDC")
     return config
 
@@ -494,18 +499,14 @@ CONFIG_SCHEMA = cv.All(
                 nrf52_51822=UART0,
                 nrf52_52832=UART0,
                 nrf52_54l15=UART0,
-                esp32_c3_zephyr=USB_SERIAL_JTAG,
-                esp32_c5_zephyr=USB_SERIAL_JTAG,
-                esp32_c6_zephyr=USB_SERIAL_JTAG,
-                esp32_h2_zephyr=USB_SERIAL_JTAG,
-                esp32_zephyr=UART0,
-                nrf=UART0,
-                nrf_52=USB_CDC,
-                nxp=UART0,
-                renesas=UART0,
-                rp2_zephyr=USB_CDC,
-                silabs=UART0,
-                stm32=UART0,
+                # The board's console UART
+                esp32_zephyr=DEFAULT,
+                nrf=DEFAULT,
+                nxp=DEFAULT,
+                renesas=DEFAULT,
+                rp2_zephyr=DEFAULT,
+                silabs=DEFAULT,
+                stm32=DEFAULT,
             ): cv.All(
                 cv.Any(
                     cv.only_on(
@@ -673,32 +674,20 @@ async def to_code(config: ConfigType) -> None:
                 cg.add(log.set_boot_log_level(tag, LOG_LEVELS[log_level]))
     if CORE.is_esp32 or CORE.is_host:
         cg.add(log.create_pthread_key())
-    if (hardware_uart := config.get(CONF_HARDWARE_UART)) is not None:
-        # On Zephyr RTOS builds every port but USB_CDC/USB_SERIAL_JTAG opens the node
-        # _late_logger_init() resolves (LOGGER_UART_NODE_LABEL), or none for a console
-        # backend; that function also names the port when serial logging is on.
-        zephyr_node_port = CORE.using_toolchain_zephyr and hardware_uart not in (
-            USB_CDC,
-            USB_SERIAL_JTAG,
-        )
-        # "&<label>", UART2 and up, RTT and console backends have no UART_SELECTION_*
-        # of their own, so UART0 marks them as a plain UART.
-        selection = hardware_uart
-        if hardware_uart.startswith("&") or (
-            zephyr_node_port and hardware_uart != UART1
-        ):
-            selection = UART0
-        cg.add_define(f"USE_LOGGER_UART_SELECTION_{selection}")
+    # A Zephyr RTOS build knows its port once the devicetree is read
+    if (
+        hardware_uart := config.get(CONF_HARDWARE_UART)
+    ) is not None and not CORE.using_toolchain_zephyr:
+        cg.add_define(f"USE_LOGGER_UART_SELECTION_{hardware_uart}")
         cg.add_define(
             "ESPHOME_LOGGER_UART_SELECTION",
-            cg.RawExpression(f"logger::UART_SELECTION_{selection}"),
+            cg.RawExpression(f"logger::UART_SELECTION_{hardware_uart}"),
         )
-        if not (zephyr_node_port and baud_rate != 0):
-            # ESP8266 without serial logging never opens a port
-            cg.add_define(
-                "ESPHOME_LOGGER_UART_NAME",
-                "NONE" if CORE.is_esp8266 and baud_rate == 0 else hardware_uart,
-            )
+        # ESP8266 without serial logging never opens a port
+        cg.add_define(
+            "ESPHOME_LOGGER_UART_NAME",
+            "NONE" if CORE.is_esp8266 and baud_rate == 0 else hardware_uart,
+        )
     # pre_setup() sets global_logger and must run before any other code
     # that may call ESP_LOG* (e.g. setup_preferences contains ESP_LOGVV).
     cg.add(log.pre_setup())
@@ -710,10 +699,110 @@ async def to_code(config: ConfigType) -> None:
     CORE.add_job(_late_logger_init, config)
 
 
+def _zephyr_port(config: ConfigType) -> str:
+    """The port a Zephyr RTOS build logs to: the board's console UART for DEFAULT, and
+    the name of a USB or RTT port when its devicetree label was given."""
+    from esphome.components.zephyr import (
+        RTT_PORTS,
+        get_console_uart_name,
+        get_uart_port_name,
+        resolve_uart_node_label,
+        zephyr_data,
+    )
+    from esphome.components.zephyr.const import KEY_BOARD
+
+    port = config[CONF_HARDWARE_UART]
+    if config[CONF_BAUD_RATE] == 0 or port in (
+        USB_CDC,
+        USB_SERIAL_JTAG,
+        *RTT_PORTS,
+        *CONSOLE_BACKENDS,
+    ):
+        return port
+    board = zephyr_data()[KEY_BOARD]
+    if port == DEFAULT:
+        port = get_console_uart_name(board)
+    else:
+        port = get_uart_port_name(board, resolve_uart_node_label(board, port))
+    return USB_SERIAL_JTAG if port == ZEPHYR_USB_SERIAL else port
+
+
+def _zephyr_uart_to_code(port: str, is_default: bool) -> None:
+    """Enable `port` and make it Zephyr's console, where logger_zephyr.cpp finds it;
+    a default port is the console already."""
+    from esphome.components.zephyr import (
+        claim_rtt_channel,
+        enable_rtt_node,
+        resolve_uart_node_label,
+        rtt_channel,
+        rtt_label_channel,
+        zephyr_add_overlay,
+        zephyr_add_prj_conf,
+        zephyr_cdc_acm_label,
+        zephyr_claim_cdc_acm,
+        zephyr_data,
+    )
+    from esphome.components.zephyr.const import KEY_BOARD
+
+    if port in CONSOLE_BACKENDS:
+        # No UART device: write_msg_() sends every line through printk()
+        cg.add_define("USE_LOGGER_PRINTK")
+        zephyr_add_prj_conf("CONSOLE", True)
+        zephyr_add_prj_conf("PRINTK", True)
+        if port == SEMIHOST:
+            # SEMIHOST_CONSOLE depends on it rather than selecting it
+            zephyr_add_prj_conf("SEMIHOST", True)
+        zephyr_add_prj_conf(f"{port}_CONSOLE", True)
+        # Off by default; guards against a board defconfig turning it on, as it
+        # would take the printk() hook from the chosen backend.
+        zephyr_add_prj_conf("RTT_CONSOLE", False, required=False)
+        return
+    if port == USB_CDC:
+        try:
+            # Validation claims a configured USB_CDC, but can't tell that DEFAULT is one
+            zephyr_claim_cdc_acm(0, "logger", write_only=True)
+        except cv.Invalid as err:
+            raise EsphomeError(
+                f"The logger uses the board's console, {USB_CDC}: {err}"
+            ) from err
+        zephyr_add_prj_conf("UART_LINE_CTRL", True)
+        node = zephyr_cdc_acm_label(0)
+    elif (channel := rtt_channel(port)) is not None:
+        node = enable_rtt_node(channel, "logger")
+    else:
+        node = resolve_uart_node_label(
+            zephyr_data()[KEY_BOARD],
+            ZEPHYR_USB_SERIAL if port == USB_SERIAL_JTAG else port,
+        )
+        if (channel := rtt_label_channel(node)) is not None:
+            claim_rtt_channel(channel, "logger")
+        zephyr_add_overlay(f"""&{node} {{ status = "okay";}};""")
+    if not is_default:
+        zephyr_add_overlay(
+            f"""/ {{ chosen {{ zephyr,console = &{node}; zephyr,shell-uart = &{node}; }}; }};"""
+        )
+
+
 @coroutine_with_priority(CoroPriority.DIAGNOSTICS)
 async def _late_logger_init(config: ConfigType) -> None:
     """Finish logger setup after Application is constructed."""
     log = await cg.get_variable(config[CONF_ID])
+    if CORE.using_toolchain_zephyr:
+        is_default = config[CONF_HARDWARE_UART] == DEFAULT
+        port = _zephyr_port(config)
+        if config.get(CONF_WAIT_FOR_CDC) and port != USB_CDC:
+            raise EsphomeError(
+                f"wait_for_cdc requires hardware_uart: USB_CDC; the logger uses {port}"
+            )
+        config = {**config, CONF_HARDWARE_UART: port}
+        # Only the USB ports have a UART_SELECTION_* of their own; UART0 marks the others
+        selection = port if port in (USB_CDC, USB_SERIAL_JTAG) else UART0
+        cg.add_define(f"USE_LOGGER_UART_SELECTION_{selection}")
+        cg.add_define(
+            "ESPHOME_LOGGER_UART_SELECTION",
+            cg.RawExpression(f"logger::UART_SELECTION_{selection}"),
+        )
+        cg.add_define("ESPHOME_LOGGER_UART_NAME", port)
     level = config[CONF_LEVEL]
     baud_rate: int = config[CONF_BAUD_RATE]
     if CORE.using_zephyr:
@@ -869,96 +958,10 @@ async def _late_logger_init(config: ConfigType) -> None:
             if config[CONF_HARDWARE_UART] == USB_CDC:
                 zephyr_add_prj_conf("UART_LINE_CTRL", True)
     if CORE.using_toolchain_zephyr and has_serial_logging:
-        from esphome.components.zephyr import (
-            claim_rtt_channel,
-            enable_rtt_node,
-            rtt_channel,
-            rtt_label_channel,
-            zephyr_add_overlay,
-            zephyr_add_prj_conf,
-            zephyr_cdc_acm_label,
-            zephyr_data,
-        )
-        from esphome.components.zephyr.const import KEY_BOARD
+        from esphome.components.zephyr import zephyr_add_prj_conf
 
         zephyr_add_prj_conf("SERIAL", True)
-        hw_uart = config.get(CONF_HARDWARE_UART, UART0)
-        # Board defaults set zephyr,console to the variant's default UART node regardless
-        # of hardware_uart; Zephyr's native LOG subsystem always attaches there, so leaving
-        # it at the default would silently lose native log output whenever the user picks
-        # a different UART. The node label is found per board from the devicetree.
-        if hw_uart.startswith("&") or ZEPHYR_UART_RE.fullmatch(hw_uart):
-            if hw_uart.startswith("&"):
-                from esphome.components.zephyr import validate_dts_label_exists
-
-                node = hw_uart[1:]
-                node_known = validate_dts_label_exists(
-                    "uart", zephyr_data()[KEY_BOARD], node
-                )
-                if (label_channel := rtt_label_channel(node)) is not None:
-                    claim_rtt_channel(label_channel, "logger")
-            else:
-                from esphome.components.zephyr import resolve_uart_node_label
-
-                node = resolve_uart_node_label(zephyr_data()[KEY_BOARD], hw_uart)
-                node_known = True
-            if node_known:
-                zephyr_add_overlay(f"""&{node} {{ status = "okay";}};""")
-            # A phandle value, not a node override -- safe to forward-reference an undeclared label.
-            zephyr_add_overlay(
-                f"""/ {{ chosen {{ zephyr,console = &{node}; zephyr,shell-uart = &{node}; }}; }};"""
-            )
-            # logger_zephyr.cpp's DEVICE_DT_GET_OR_NULL(DT_NODELABEL(...)) needs the
-            # actual node label as a bare token at compile time -- variants that number
-            # peripheral instances instead of the uart0/uart1 convention (e.g. nRF54's
-            # uart20/uart30) would otherwise resolve to a nonexistent "uart0"/"uart1"
-            # node, silently leaving uart_dev_ null and dropping every log line.
-            cg.add_define("LOGGER_UART_NODE_LABEL", cg.RawExpression(node))
-            cg.add_define("ESPHOME_LOGGER_UART_NAME", node)
-        elif (channel := rtt_channel(hw_uart)) is not None:
-            node = enable_rtt_node(channel, "logger")
-            zephyr_add_overlay(
-                f"""/ {{ chosen {{ zephyr,console = &{node}; zephyr,shell-uart = &{node}; }}; }};"""
-            )
-            cg.add_define("LOGGER_UART_NODE_LABEL", cg.RawExpression(node))
-            cg.add_define("ESPHOME_LOGGER_UART_NAME", node)
-        elif hw_uart in CONSOLE_BACKENDS:
-            # No UART device: write_msg_() sends every line through printk()
-            cg.add_define("USE_LOGGER_PRINTK")
-            cg.add_define("ESPHOME_LOGGER_UART_NAME", hw_uart)
-            zephyr_add_prj_conf("CONSOLE", True)
-            zephyr_add_prj_conf("PRINTK", True)
-            if hw_uart == SEMIHOST:
-                # SEMIHOST_CONSOLE depends on it rather than selecting it
-                zephyr_add_prj_conf("SEMIHOST", True)
-            zephyr_add_prj_conf(f"{hw_uart}_CONSOLE", True)
-            # Off by default; guards against a board defconfig turning it on, as it
-            # would take the printk() hook from the chosen backend.
-            zephyr_add_prj_conf("RTT_CONSOLE", False, required=False)
-        elif hw_uart == USB_SERIAL_JTAG:
-            # A standard Zephyr UART device, not a USB CDC-ACM stack like nrf52's
-            # USB_CDC option -- CONFIG_SERIAL_ESP32_USB auto-selects once the DTS
-            # node is enabled, no extra prj.conf needed.
-            zephyr_add_overlay("""&usb_serial { status = "okay";};""")
-            zephyr_add_overlay(
-                """/ { chosen { zephyr,console = &usb_serial; zephyr,shell-uart = &usb_serial; }; };"""
-            )
-        elif hw_uart == USB_CDC:
-            # Same generic CDC-ACM helper MCUboot's own serial recovery uses on this
-            # hardware -- nRF52840's native USB, not a standard Zephyr UART device
-            # like esp32_h2/c6's USB_SERIAL_JTAG above.
-            zephyr_add_prj_conf("UART_LINE_CTRL", True)
-            cdc_label = zephyr_cdc_acm_label(0)
-            # logger_zephyr.cpp's DEVICE_DT_GET_OR_NULL(DT_NODELABEL(...)) needs the
-            # actual node label as a bare token at compile time -- it can't be reused
-            # from the `chosen` overlay below, since that's a devicetree property, not
-            # something the C++ side reads. RawExpression avoids add_define() quoting
-            # this into a string literal, which DT_NODELABEL() can't accept.
-            cg.add_define("LOGGER_CDC_ACM_UART_LABEL", cg.RawExpression(cdc_label))
-            zephyr_add_overlay(
-                f"""/ {{ chosen {{ zephyr,console = &{cdc_label}; """
-                f"""zephyr,shell-uart = &{cdc_label}; }}; }};"""
-            )
+        _zephyr_uart_to_code(port, is_default)
 
         # Zephyr's native logging defaults to its own LOG_BACKEND_UART, a second writer
         # that would contend with Logger's own write_msg_() for the same UART. Disable
