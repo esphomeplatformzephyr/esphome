@@ -2154,6 +2154,7 @@ _BOARD_QUERIES = (
     "get_spi_controller_labels",
     "get_uart_controller_labels",
     "get_can_controller_labels",
+    "get_watchdog_labels",
     "get_board_partitions",
 )
 
@@ -2162,8 +2163,8 @@ _BOARD_QUERIES = (
 def no_board_info(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     """Make every board query log_board_capabilities() makes report 'nothing found'."""
     for name in _BOARD_QUERIES:
-        monkeypatch.setattr(dts_lookup, name, lambda board: None)
-    monkeypatch.setattr(dts_lookup, "format_uart_node_label_map", lambda board: "none")
+        monkeypatch.setattr(dts_lookup, name, lambda board: [])
+    monkeypatch.setattr(dts_lookup, "_discover_uart_node_labels", lambda board: {})
     return monkeypatch
 
 
@@ -2182,11 +2183,23 @@ def test_log_board_capabilities_stock_board_full_report(
     )
     monkeypatch.setattr(dts_lookup, "get_board_features", lambda board: ["WiFi"])
     monkeypatch.setattr(dts_lookup, "get_i2c_controller_labels", lambda board: ["i2c0"])
-    monkeypatch.setattr(dts_lookup, "get_spi_controller_labels", lambda board: None)
+    monkeypatch.setattr(dts_lookup, "get_spi_controller_labels", lambda board: [])
     monkeypatch.setattr(dts_lookup, "get_uart_controller_labels", lambda board: [])
-    monkeypatch.setattr(dts_lookup, "get_can_controller_labels", lambda board: ["can1"])
     monkeypatch.setattr(
-        dts_lookup, "format_uart_node_label_map", lambda board: "UART0=usart1"
+        dts_lookup, "get_can_controller_labels", lambda board: ["can2", "can1"]
+    )
+    monkeypatch.setattr(dts_lookup, "get_watchdog_labels", lambda board: [])
+    monkeypatch.setattr(
+        dts_lookup,
+        "_labeled_node",
+        lambda board, label: FakeNode(
+            labels=[label], status="disabled" if label == "can1" else "okay"
+        ),
+    )
+    monkeypatch.setattr(
+        dts_lookup,
+        "_discover_uart_node_labels",
+        lambda board: {"USB_CDC": "board_cdc_acm_uart", "USART1": "usart1"},
     )
     monkeypatch.setattr(
         dts_lookup,
@@ -2200,15 +2213,18 @@ def test_log_board_capabilities_stock_board_full_report(
     message = caplog.text
     assert "Board 'my_board' (stock Zephyr board), Zephyr 4.4.1" in message
     assert "Declared in board definition: adc, i2c" in message
-    assert "Also detected via DTS scan" in message and "WiFi" in message
-    assert "I2C buses present: i2c0" in message
+    assert "Transports available on this hardware" in message and "WiFi" in message
+    assert "I2C buses present: i2c0(e)" in message
     assert "SPI buses present: (none)" in message
     assert "UART buses present: (none)" in message
-    assert "CAN buses present: can1" in message
-    assert "hardware_uart label mapping: UART0=usart1" in message
+    assert "CAN buses present: can2(e), can1(d)" in message
+    assert "hardware_uart label mapping:\n" in message
+    assert "[zephyr]     USB_CDC  board_cdc_acm_uart\n" in message
+    assert "[zephyr]     USART1   usart1\n" in message
     assert "MCUboot swap methods this variant's port supports: move, scratch" in message
-    assert "Flash partitions defined by the board:" in message
+    assert "Flash partitions:" in message
     assert "mcuboot" in message and "0x001000" in message and "60K" in message
+    assert "(e) = enabled, (d) = disabled" in message
 
 
 def test_log_board_capabilities_custom_board_shows_board_root(
@@ -2271,7 +2287,47 @@ def test_log_board_capabilities_lists_shields(caplog: pytest.LogCaptureFixture) 
 
     message = caplog.text
     assert "Shields: nrf7002ek" in message
-    assert "hardware, as defined by the board itself and its shield(s)" in message
+    assert "hardware available to ESPHome, from the board and any shields:" in message
+
+
+@pytest.mark.usefixtures("no_board_info")
+@pytest.mark.parametrize(
+    ("timeout_ms", "found", "expected"),
+    [
+        (15000, ("iwdg", False), "Watchdog chosen: iwdg, timeout 15000 ms"),
+        (15000, (None, True), "Watchdog chosen: watchdog0, timeout 15000 ms"),
+        (15000, (None, False), "Watchdog chosen: (none usable), timeout 15000 ms"),
+        (0, ("iwdg", False), None),
+    ],
+)
+def test_log_board_capabilities_watchdog(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    timeout_ms: int,
+    found: tuple[str | None, bool],
+    expected: str | None,
+) -> None:
+    variant = ZephyrVariant(
+        name="TEST", manifest=_FAKE_MANIFEST, toolchain=TOOLCHAIN, rng_compat=None
+    )
+    monkeypatch.setattr(dts_lookup, "get_watchdog_labels", lambda board: ["iwdg"])
+    monkeypatch.setattr(
+        dts_lookup,
+        "_labeled_node",
+        lambda board, label: FakeNode(labels=[label], status="disabled"),
+    )
+    monkeypatch.setattr(dts_lookup, "get_watchdog_node_label", lambda board: found)
+
+    with caplog.at_level("INFO"):
+        log_board_capabilities(
+            "my_board", "stm32c5", variant, "4.5.1", None, None, timeout_ms
+        )
+
+    assert "Watchdogs present: iwdg(d)" in caplog.text
+    if expected is None:
+        assert "Watchdog chosen" not in caplog.text
+    else:
+        assert expected in caplog.text
 
 
 _UICR = FakeNode(labels=["uicr"], compats=["nordic,nrf-uicr"])

@@ -629,6 +629,28 @@ def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
     return _cached_for_board(board, "watchdog", lambda: _find_watchdog(board))
 
 
+def _compatible_watchdogs(board: str) -> list[Any]:
+    """The labeled nodes the variant's compatible_watchdogs lists, enabled first."""
+    # deferred: zephyr's __init__ imports this module
+    from . import zephyr_variant
+
+    compatible = zephyr_variant().compatible_watchdogs
+    # sorted() keeps devicetree order otherwise
+    return sorted(
+        (
+            node
+            for node in _get_edt(board).nodes
+            if node.labels and node.matching_compat in compatible
+        ),
+        key=lambda node: node.status != "okay",
+    )
+
+
+def get_watchdog_labels(board: str) -> list[str]:
+    """The board's watchdogs that ESPHome can use, enabled ones first."""
+    return [node.labels[0] for node in _compatible_watchdogs(board)]
+
+
 def _find_watchdog(board: str) -> tuple[str | None, bool]:
     # deferred: zephyr's __init__ imports this module
     from . import zephyr_variant
@@ -650,11 +672,7 @@ def _find_watchdog(board: str) -> tuple[str | None, bool]:
     # The board's own choice, though disabled, before any guess
     if aliased is not None and aliased.labels:
         return aliased.labels[0], False
-    watchdogs = [
-        node for node in edt.nodes if node.labels and node.matching_compat in compatible
-    ]
-    # Enabled ones first; sort() keeps devicetree order otherwise
-    watchdogs.sort(key=lambda node: node.status != "okay")
+    watchdogs = _compatible_watchdogs(board)
     label = watchdogs[0].labels[0] if watchdogs else None
     replaced = aliased if aliased is not None else unlisted
     if replaced is not None:
@@ -841,13 +859,6 @@ def normalize_dts_label(value: str) -> str:
     lowercase (Zephyr devicetree labels are always lowercase)."""
     value = value.removeprefix("&")
     return value.lower()
-
-
-def format_uart_node_label_map(board: str) -> str:
-    """Render the same UART label mapping resolve_uart_node_label() resolves
-    against, for logging only."""
-    mapping = _discover_uart_node_labels(board)
-    return ", ".join(f"{slot}={label}" for slot, label in mapping.items()) or "none"
 
 
 def _labeled_node(board: str, label: str) -> Any:
@@ -1243,6 +1254,7 @@ def log_board_capabilities(
     framework_ver: str,
     board_root: Path | None,
     shields: list[str] | None = None,
+    watchdog_timeout_ms: int = 0,
 ) -> None:
     """Log one INFO block of what Zephyr thinks board can do -- purely
     informational (never restricts/warns), with every line always present so a
@@ -1258,9 +1270,8 @@ def log_board_capabilities(
     if shields:
         lines.append(f"[zephyr] Shields: {', '.join(shields)}")
     lines.append(
-        "[zephyr] hardware, as defined by the board itself"
-        + (" and its shield(s)" if shields else "")
-        + " (independent of what ESPHome currently uses):"
+        "[zephyr] hardware available to ESPHome, from the board and any shields:, "
+        "snippets: and overlays:"
     )
 
     yaml_supported = get_board_yaml_supported(board)
@@ -1271,24 +1282,47 @@ def log_board_capabilities(
 
     dts_features = get_board_features(board)
     lines.append(
-        "[zephyr]   Also detected via DTS scan, might be disabled: (BLE/IEEE802154/NFC/USB/WiFi/CAN only): "
+        "[zephyr]   Transports available on this hardware (may be disabled): "
         + (", ".join(dts_features) if dts_features else "(none)")
     )
 
-    for name, buses in (
-        ("CAN", get_can_controller_labels(board)),
-        ("I2C", get_i2c_controller_labels(board)),
-        ("SPI", get_spi_controller_labels(board)),
-        ("UART", get_uart_controller_labels(board)),
+    lines.append(
+        "[zephyr]   (e) = enabled, (d) = disabled; ESPHome enables a disabled bus "
+        "if your YAML uses it"
+    )
+    for name, labels in (
+        ("CAN buses", get_can_controller_labels(board)),
+        ("I2C buses", get_i2c_controller_labels(board)),
+        ("SPI buses", get_spi_controller_labels(board)),
+        ("UART buses", get_uart_controller_labels(board)),
+        ("Watchdogs", get_watchdog_labels(board)),
     ):
         lines.append(
-            f"[zephyr]   {name} buses present: "
-            + (", ".join(buses) if buses else "(none)")
+            f"[zephyr]   {name} present: "
+            + (
+                ", ".join(
+                    f"{label}({'e' if _labeled_node(board, label).status == 'okay' else 'd'})"
+                    for label in labels
+                )
+                or "(none)"
+            )
         )
 
-    lines.append(
-        "[zephyr]   hardware_uart label mapping: " + format_uart_node_label_map(board)
-    )
+    if watchdog_timeout_ms > 0:
+        label, working = get_watchdog_node_label(board)
+        # An enabled watchdog0 needs no label
+        chosen = label or ("watchdog0" if working else "(none usable)")
+        lines.append(
+            f"[zephyr]   Watchdog chosen: {chosen}, timeout {watchdog_timeout_ms} ms"
+        )
+
+    if uart_names := _discover_uart_node_labels(board):
+        lines.append("[zephyr]   hardware_uart label mapping:")
+        name_width = max(len(name) for name in uart_names)
+        for name, label in uart_names.items():
+            lines.append(f"[zephyr]     {name:<{name_width}}  {label}")
+    else:
+        lines.append("[zephyr]   hardware_uart label mapping: (none)")
 
     lines.append(
         "[zephyr]   MCUboot swap methods this variant's port supports: "
@@ -1303,14 +1337,14 @@ def log_board_capabilities(
     if variant.swap_methods:
         partitions = get_board_partitions(board)
         if partitions:
-            lines.append("[zephyr]   Flash partitions defined by the board:")
+            lines.append("[zephyr]   Flash partitions:")
             label_width = max(len(label) for label, _, _ in partitions)
             for label, addr, size in partitions:
                 lines.append(
                     f"[zephyr]     {label:<{label_width}}  0x{addr:06x} - {_format_size(size):>6}"
                 )
         else:
-            lines.append("[zephyr]   Flash partitions defined by the board: (none)")
+            lines.append("[zephyr]   Flash partitions: (none)")
 
     _LOGGER.info("\n".join(lines))
 

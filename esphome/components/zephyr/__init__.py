@@ -1848,6 +1848,7 @@ async def zephyr_toolchain_to_code(
         str(CORE.framework_version),
         zephyr_data()["board_root"],
         zephyr_data()[KEY_SHIELDS],
+        zephyr_data()[KEY_WATCHDOG_TIMEOUT_MS],
     )
 
     # Before zephyr_to_code: its weak 2048 is too small for these builds
