@@ -1,14 +1,18 @@
 """The native west build that nrf52 and the Zephyr toolchain share."""
 
 from collections.abc import Sequence
+import hashlib
+import json
 import logging
 from pathlib import Path
 import subprocess
 
 import yaml
 
+from esphome import yaml_util
 from esphome.build_helpers import pch
 from esphome.build_helpers.ccache import ccache_env
+from esphome.const import __version__
 from esphome.core import CORE, EsphomeError
 from esphome.framework_helpers import (
     cmake_escape,
@@ -56,6 +60,11 @@ _PCH_CMAKE_LINES = [
     "target_precompile_headers(app PRIVATE ${esphome_pch_headers})",
 ]
 _PCH_SUM_PATH = "CMakeFiles/app.dir/cmake_pch.hxx.gch.sum"
+
+# In the build folder: the configure_fingerprint() of its last successful build
+_CONFIGURED = "esphome_configured.sha256"
+# A workspace's own records of what it holds; .west_projects grows with other builds
+_WORKSPACE_RECORDS = (".ready", ".resolved_ref", ".west_projects", ".west/config")
 
 
 def _sdk_revision(framework_path: Path) -> str:
@@ -552,6 +561,74 @@ def run_west_flash_pyocd(
         stream_output=True,
         cwd=str(framework_path),
     )
+
+
+def _config_yaml_files() -> list[Path] | None:
+    """Every YAML file of the config, None when they can't all be listed."""
+    found = yaml_util.discover_user_yaml_files(CORE.config_path, clear_secrets=False)
+    if found.unresolved or found.load_errors:
+        return None
+    # Packages from git, also those of the other configs in this folder
+    packages = (CORE.data_dir / "packages").rglob("*.y*ml")
+    return sorted({*found.files, *(path for path in packages if path.is_file())})
+
+
+def configure_fingerprint(
+    west_cmd: Sequence[str], env: dict[str, str], source_dir: Path, framework_path: Path
+) -> str | None:
+    """A hash of the YAML files and of what CMake reads that ninja doesn't watch.
+    None, which nothing matches, when part of it is unknown."""
+    if not (revision := _sdk_revision(framework_path)):
+        return None
+    if (yaml_files := _config_yaml_files()) is None:
+        return None
+    records = [
+        *(framework_path / name for name in _WORKSPACE_RECORDS),
+        *sorted(framework_path.glob(".blobs_*")),
+    ]
+    files = [
+        # Any edit to the YAML runs CMake, even to a comment
+        *yaml_files,
+        *(path for path in records if path.is_file()),
+        *sorted(path for path in source_dir.rglob("*") if path.is_file()),
+    ]
+    state = [
+        __version__,
+        # Also covers what isn't in the files, such as command line substitutions
+        CORE.config_hash,
+        list(west_cmd),
+        sorted(env.items()),
+        revision,
+        [(str(path), hashlib.sha256(path.read_bytes()).hexdigest()) for path in files],
+        # A reinstalled workspace has the same content
+        [path.stat().st_mtime_ns for path in records if path.is_file()],
+    ]
+    # Only the hash is stored, as the environment may hold secrets
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def is_configured(build_dir: Path, fingerprint: str | None) -> bool:
+    """True if the last build succeeded with this fingerprint, so ninja alone can
+    tell what to rebuild."""
+    record = build_dir / _CONFIGURED
+    return (
+        fingerprint is not None
+        and all(
+            (build_dir / name).is_file()
+            for name in ("CMakeCache.txt", "build.ninja", "domains.yaml", _CONFIGURED)
+        )
+        and record.read_text(encoding="utf-8") == fingerprint
+    )
+
+
+def forget_configured(build_dir: Path) -> None:
+    """Before a build: one that fails or is interrupted must leave no record."""
+    (build_dir / _CONFIGURED).unlink(missing_ok=True)
+
+
+def save_configured(build_dir: Path, fingerprint: str | None) -> None:
+    if fingerprint is not None:
+        write_file_if_changed(build_dir / _CONFIGURED, fingerprint)
 
 
 def west_build_command(

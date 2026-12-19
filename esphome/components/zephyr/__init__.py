@@ -2219,9 +2219,13 @@ def run_compile(args: Namespace, config: ConfigType) -> bool:
     from .build_zephyr import (
         _write_pch_checksum,
         clean_changed_build,
+        configure_fingerprint,
+        forget_configured,
         generate_cmake_lists,
+        is_configured,
         log_available_runners,
         run_west_blobs_fetch,
+        save_configured,
         west_build_command,
     )
     from .framework import (
@@ -2298,10 +2302,32 @@ def run_compile(args: Namespace, config: ConfigType) -> bool:
         west_args=west_args,
         cmake_args=cmake_args,
     )
+    # west runs CMake whenever it gets CMake arguments, so leave them out when CMake
+    # has nothing new to read. Files in these sources can change without a trace.
+    fingerprint = None
+    if not (
+        CORE.skip_bootloader
+        or extra_modules
+        or any(
+            zephyr_data()[key] is not None
+            for key in (
+                "sdk_source",
+                KEY_BOARD_ROOT,
+                KEY_SHIELD_ROOT,
+                KEY_SNIPPET_ROOT,
+            )
+        )
+    ):
+        fingerprint = configure_fingerprint(west_cmd, env, source_dir, framework_path)
+    if is_configured(build_dir, fingerprint):
+        _LOGGER.info("Zephyr's build setup is unchanged, skipping CMake")
+        west_cmd = [str(python_executable), "-m", "west", "build", "-d", str(build_dir)]
+    forget_configured(build_dir)
     if not run_command_ok(
         west_cmd, env=env, stream_output=True, cwd=str(framework_path)
     ):
         raise EsphomeError("Zephyr native build failed")
+    save_configured(build_dir, fingerprint)
     log_available_runners(build_dir, zephyr_data().get(KEY_RUNNER))
 
     check_mcuboot_swap_limit(build_dir, CORE.firmware_bin)
