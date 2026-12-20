@@ -1,7 +1,9 @@
 from argparse import Namespace
 from collections.abc import Callable, Hashable
+import importlib
 import logging
 from pathlib import Path
+import re
 import textwrap
 from types import ModuleType
 from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict
@@ -231,7 +233,7 @@ def zephyr_toolchain_schema(variant_modules: dict[str, ModuleType]) -> cv.Schema
     """The <platform>: schema, limited to the platform's `variant_modules`."""
     return cv.Schema(
         {
-            cv.Required(CONF_VARIANT): cv.one_of(*variant_modules, upper=True),
+            cv.Optional(CONF_VARIANT): cv.one_of(*variant_modules, upper=True),
             cv.Optional(CONF_BOARD): cv.All(
                 cv.string_strict, cv.ByteLength(max=BOARD_MAX_LENGTH)
             ),
@@ -242,6 +244,60 @@ def zephyr_toolchain_schema(variant_modules: dict[str, ModuleType]) -> cv.Schema
     )
 
 
+def _listed_board_variant(
+    board: str, variant_modules: dict[str, ModuleType], platform: str
+) -> str | None:
+    """The variant of `board` in the platform's generated board lists: its own entry,
+    else the first one with its name, without @revision or /qualifiers; None when
+    they don't have it."""
+    framework_types = dict.fromkeys(
+        manifest.framework_type
+        for module in variant_modules.values()
+        for manifest in module.VARIANT.manifests
+    )
+    lists = [
+        importlib.import_module(
+            f"esphome.components.{platform}.zephyr_variants.{framework_type}_boards"
+        ).BOARDS
+        for framework_type in framework_types
+    ]
+    for boards in lists:
+        if (info := boards.get(board)) is not None:
+            return info["variant"]
+    name = re.split("[@/]", board, maxsplit=1)[0]
+    for boards in lists:
+        for listed, info in boards.items():
+            if listed.partition("/")[0] == name:
+                return info["variant"]
+    return None
+
+
+def _detect_variant(
+    config: ConfigType, variant_modules: dict[str, ModuleType], platform: str
+) -> ConfigType:
+    """Set `variant:` from a listed `board:`, or check that the two match."""
+    cv.has_at_least_one_key(CONF_BOARD, CONF_VARIANT)(config)
+    if (board := config.get(CONF_BOARD)) is None:
+        return config
+    variant = config.get(CONF_VARIANT)
+    board_variant = _listed_board_variant(board, variant_modules, platform)
+    if board_variant is None:
+        if variant is None:
+            raise cv.Invalid(
+                f"Board {board!r} is unknown; please specify the chip with the "
+                f"'{CONF_VARIANT}' option.",
+                [CONF_BOARD],
+            )
+        return config
+    if variant not in (None, board_variant):
+        raise cv.Invalid(
+            f"Option '{CONF_VARIANT}' ({variant}) does not match the selected board "
+            f"{board!r} ({board_variant}).",
+            [CONF_VARIANT],
+        )
+    return {**config, CONF_VARIANT: board_variant}
+
+
 def zephyr_config_schema(
     config: ConfigType, variant_modules: dict[str, ModuleType], platform: str
 ) -> ConfigType:
@@ -250,6 +306,7 @@ def zephyr_config_schema(
     core[KEY_TARGET_PLATFORM] = platform
     core[KEY_TARGET_FRAMEWORK] = KEY_ZEPHYR
     config = zephyr_toolchain_schema(variant_modules)(config)
+    config = _detect_variant(config, variant_modules, platform)
     # The schema's toolchain: key, the command line or the default
     config = cv.resolve_toolchain(platform, (Toolchain.ZEPHYR,), Toolchain.ZEPHYR)(
         config

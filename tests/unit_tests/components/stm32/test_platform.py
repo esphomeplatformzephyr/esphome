@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from esphome.components import stm32
-from esphome.components.stm32.zephyr_variants import stm32c5
+from esphome.components.stm32.zephyr_variants import stm32c5, zephyr_boards
 from esphome.components.zephyr import (
     zephyr_add_prj_conf,
     zephyr_data,
@@ -71,7 +71,7 @@ def test_config_schema_keeps_the_board_and_framework() -> None:
 @pytest.mark.parametrize(
     ("config", "message", "path"),
     [
-        ({}, "required key not provided", [CONF_VARIANT]),
+        ({}, "at least one of board, variant", []),
         ({CONF_VARIANT: "STM32F9"}, "Unknown value 'STM32F9'", [CONF_VARIANT]),
         (
             {CONF_VARIANT: "STM32C5", CONF_BOARD: "b" * 128},
@@ -167,3 +167,64 @@ def test_run_compile_claims_the_build() -> None:
     ) as run_compile:
         assert stm32.run_compile(args, {}) is True
     run_compile.assert_called_once_with(args, {})
+
+
+@pytest.mark.parametrize(
+    "board", ["xiao_stm32c5", "xiao_stm32c5@1.0", "xiao_stm32c5/stm32c5a3xx"]
+)
+def test_config_schema_takes_the_variant_from_a_listed_board(board: str) -> None:
+    config = stm32.CONFIG_SCHEMA({CONF_BOARD: board})
+
+    assert config[CONF_VARIANT] == "STM32C5"
+
+
+@pytest.mark.parametrize(
+    ("listed", "board", "message", "path"),
+    [
+        # A listed board of another variant
+        (
+            {"other_board": {"variant": "STM32F4"}},
+            "other_board",
+            "does not match the selected board 'other_board' \\(STM32F4\\)",
+            [CONF_VARIANT],
+        ),
+        # Its own entry before the first one with its name
+        (
+            {
+                "other_board/a": {"variant": "STM32C5"},
+                "other_board/b": {"variant": "STM32F4"},
+            },
+            "other_board/b",
+            "does not match the selected board 'other_board/b' \\(STM32F4\\)",
+            [CONF_VARIANT],
+        ),
+        (
+            {},
+            "my_board",
+            "'my_board' is unknown; please specify the chip",
+            [CONF_BOARD],
+        ),
+    ],
+)
+def test_config_schema_checks_the_board_against_the_lists(
+    monkeypatch: pytest.MonkeyPatch,
+    listed: dict[str, dict[str, str]],
+    board: str,
+    message: str,
+    path: list[str],
+) -> None:
+    for name, info in listed.items():
+        monkeypatch.setitem(zephyr_boards.BOARDS, name, info)
+    config = {CONF_BOARD: board}
+    if path == [CONF_VARIANT]:
+        config[CONF_VARIANT] = "STM32C5"
+    with pytest.raises(cv.Invalid, match=message) as err:
+        stm32.CONFIG_SCHEMA(config)
+    assert err.value.path == path
+
+
+def test_config_schema_accepts_an_unlisted_board_with_a_variant() -> None:
+    config = stm32.CONFIG_SCHEMA({CONF_VARIANT: "STM32C5", CONF_BOARD: "my_board"})
+
+    assert config[CONF_VARIANT] == "STM32C5"
+    assert config[CONF_BOARD] == "my_board"
