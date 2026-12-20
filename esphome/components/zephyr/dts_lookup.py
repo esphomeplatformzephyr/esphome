@@ -1265,7 +1265,10 @@ def log_board_capabilities(
         else "stock Zephyr board"
     )
     lines = [
-        f"[zephyr] Board '{board}' ({source}), Zephyr {framework_ver}",
+        (
+            f"[zephyr] Board '{board}' ({source}), variant {variant_name}, "
+            f"Zephyr {framework_ver}"
+        ),
     ]
     if shields:
         lines.append(f"[zephyr] Shields: {', '.join(shields)}")

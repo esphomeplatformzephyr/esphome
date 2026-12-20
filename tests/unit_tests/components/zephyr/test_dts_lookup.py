@@ -2211,7 +2211,10 @@ def test_log_board_capabilities_stock_board_full_report(
         log_board_capabilities("my_board", "esp32_c6", variant, "4.4.1", None)
 
     message = caplog.text
-    assert "Board 'my_board' (stock Zephyr board), Zephyr 4.4.1" in message
+    assert (
+        "Board 'my_board' (stock Zephyr board), variant esp32_c6, Zephyr 4.4.1"
+        in message
+    )
     assert "Declared in board definition: adc, i2c" in message
     assert "Transports available on this hardware" in message and "WiFi" in message
     assert "I2C buses present: i2c0(e)" in message
