@@ -31,7 +31,7 @@ from esphome.core import CORE, EsphomeError
 from esphome.types import ConfigType
 
 from . import zephyr_data, zephyr_set_core_data
-from .board_revision import parse_board_string
+from .board_revision import board_name
 from .const import (
     BOOTLOADER_MCUBOOT,
     CONF_BOOTLOADER,
@@ -407,7 +407,7 @@ def mcuboot_or_none(advanced: dict) -> str:
 
 def board_boot_layout(variant: ZephyrVariant, board: str) -> BootLayout | None:
     """Return the boot layout for `board`: its own override, else the variant's."""
-    return variant.board_boot.get(parse_board_string(board).name, variant.boot)
+    return variant.board_boot.get(board_name(board), variant.boot)
 
 
 def qualify_board(

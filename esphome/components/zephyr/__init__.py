@@ -54,7 +54,7 @@ from esphome.storage_json import StorageJSON
 from esphome.types import ConfigType
 from esphome.writer import clean_cmake_cache
 
-from .board_revision import parse_board_string
+from .board_revision import board_name
 from .const import (
     BOOTLOADER_MCUBOOT,
     CONF_BOARD_SOURCE,
@@ -1547,33 +1547,31 @@ def zephyr_toolchain_schema(variant_modules: dict[str, ModuleType]) -> cv.Schema
 def _listed_board_variant(
     board: str, variant_modules: dict[str, ModuleType], platform: str
 ) -> str | None:
-    """The variant of `board` in the platform's generated board lists, None when they
-    don't have it or list its plain name for several variants."""
-    parts = parse_board_string(board)
-    target = f"{parts.name}{parts.qualifiers or ''}"
+    """The variant of `board` in the platform's generated board lists: its own entry,
+    else the first one with its name, without @revision or /qualifiers; None when
+    they don't have it."""
     package = f"esphome.components.{platform}.zephyr_variants"
     framework_types = dict.fromkeys(
         manifest.framework_type
         for module in variant_modules.values()
         for manifest in module.VARIANT.manifests
     )
-    variants: set[str] = set()
-    for framework_type in framework_types:
-        name = f"{package}.{framework_type}_boards"
+    lists = [
+        importlib.import_module(name).BOARDS
+        for framework_type in framework_types
         # silabs has no lists
-        if importlib.util.find_spec(name) is None:
-            continue
-        boards = importlib.import_module(name).BOARDS
-        # A board listed by its name alone has one chip, whatever the qualifiers
-        if (info := boards.get(target) or boards.get(parts.name)) is not None:
+        if importlib.util.find_spec(name := f"{package}.{framework_type}_boards")
+        is not None
+    ]
+    for boards in lists:
+        if (info := boards.get(board)) is not None:
             return info["variant"]
-        if parts.qualifiers is None:
-            variants.update(
-                info["variant"]
-                for listed, info in boards.items()
-                if listed.startswith(f"{target}/")
-            )
-    return variants.pop() if len(variants) == 1 else None
+    name = board_name(board)
+    for boards in lists:
+        for listed, info in boards.items():
+            if board_name(listed) == name:
+                return info["variant"]
+    return None
 
 
 def _detect_variant(
@@ -1631,8 +1629,8 @@ def _resolve_board_source(config: ConfigType, board: str) -> Path:
     # every board.yml under boards/ for a matching `name:` field, same fallback
     # dts_lookup.py's own _find_board_dir() already relies on for this reason.
     # A board extension (`board: extend: <name>`) of a board in the framework counts too.
-    parts = parse_board_string(board)
-    board_yml_matches = list(root.glob(f"boards/*/{parts.name}/board.yml"))
+    name = board_name(board)
+    board_yml_matches = list(root.glob(f"boards/*/{name}/board.yml"))
     if not board_yml_matches:
         for board_yml in root.glob("boards/*/**/board.yml"):
             try:
@@ -1647,14 +1645,14 @@ def _resolve_board_source(config: ConfigType, board: str) -> Path:
             entries = [doc["board"]] if "board" in doc else doc.get("boards", [])
             if any(
                 isinstance(entry, dict)
-                and parts.name in (entry.get("name"), entry.get("extend"))
+                and name in (entry.get("name"), entry.get("extend"))
                 for entry in entries
             ):
                 board_yml_matches = [board_yml]
                 break
     if not board_yml_matches:
         raise cv.Invalid(
-            f"Could not find boards/*/{parts.name}/board.yml under this board_source. "
+            f"Could not find boards/*/{name}/board.yml under this board_source. "
             f"Please check the source contains that board.",
             [CONF_FRAMEWORK, CONF_BOARD_SOURCE],
         )

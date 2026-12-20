@@ -15,7 +15,7 @@ from esphome.components.zephyr import (
     zephyr_set_boot_layout,
     zephyr_setup_preferences,
 )
-from esphome.components.zephyr.board_revision import parse_board_string
+from esphome.components.zephyr.board_revision import board_name
 from esphome.components.zephyr.const import (
     ADVANCED_SCHEMA,
     BOOTLOADER_MCUBOOT,
@@ -148,7 +148,7 @@ _ADVANCED_SCHEMA: cv.Schema = _ADVANCED_SCHEMA.extend(
 
 
 def _is_xiao(board: str) -> bool:
-    return parse_board_string(board).name == _XIAO_BOARD
+    return board_name(board) == _XIAO_BOARD
 
 
 def _xiao_config_schema(config: ConfigType) -> None:

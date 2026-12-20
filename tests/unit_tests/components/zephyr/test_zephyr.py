@@ -2710,6 +2710,8 @@ def test_platform_schema_rejects_another_command_line_toolchain() -> None:
         # Listed by its name alone
         (PLATFORM_STM32, "nucleo_f401re/stm32f401xe", "STM32F4"),
         (PLATFORM_NRF, "nrf54l15dk@0.9.3/nrf54l15/cpuapp", "NRF54L15"),
+        # By its name, without the qualifiers
+        (PLATFORM_NRF, "nrf54l15dk/nrf54l10/cpuapp", "NRF54L15"),
     ],
 )
 def test_variant_comes_from_a_listed_board(
@@ -2731,8 +2733,6 @@ def test_variant_must_match_a_listed_board(board: str) -> None:
     ("platform", "board"),
     [
         (PLATFORM_STM32, "my_board"),
-        # A listed board's other chip
-        (PLATFORM_NRF, "nrf54l15dk/nrf54l10/cpuapp"),
         # No board lists
         (PLATFORM_SILABS, "xg24_ek2703a"),
     ],
@@ -2748,15 +2748,17 @@ def test_unlisted_board_uses_the_given_variant() -> None:
     assert config[CONF_BOARD] == "my_board"
 
 
-def test_plain_board_name_of_several_variants_requires_variant(
+def test_exact_board_entry_comes_before_its_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(
         zephyr_boards.BOARDS, "esp32c3_devkitm/esp32c6", {"variant": "ESP32C6"}
     )
-    with pytest.raises(cv.Invalid, match="is unknown; please specify the chip"):
-        zephyr_config_schema(
-            {CONF_BOARD: "esp32c3_devkitm"}, VARIANT_MODULES, PLATFORM_ESP32
-        )
-    config = _validate({CONF_VARIANT: "ESP32C3", CONF_BOARD: "esp32c3_devkitm"})
+    config = zephyr_config_schema(
+        {CONF_BOARD: "esp32c3_devkitm/esp32c6"}, VARIANT_MODULES, PLATFORM_ESP32
+    )
+    assert config[CONF_VARIANT] == "ESP32C6"
+    config = zephyr_config_schema(
+        {CONF_BOARD: "esp32c3_devkitm"}, VARIANT_MODULES, PLATFORM_ESP32
+    )
     assert config[CONF_VARIANT] == "ESP32C3"
