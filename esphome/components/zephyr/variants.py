@@ -174,7 +174,6 @@ class ZephyrVariant:
     manifest: ZephyrManifest
     # Other manifests `framework: type:` may select, e.g. mainline Zephyr beside NCS
     alt_manifests: tuple[ZephyrManifest, ...] = ()
-    boards: list[str] = field(default_factory=list)  # empty = accept any board
     # Toolchain identifiers supported by this variant (StrEnum values from esphome.const.Toolchain).
     valid_toolchains: tuple[str, ...] = ("platformio",)
     # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"

@@ -71,7 +71,7 @@ def test_config_schema_keeps_the_board_and_framework() -> None:
 @pytest.mark.parametrize(
     ("config", "message", "path"),
     [
-        ({}, "required key not provided", [CONF_VARIANT]),
+        ({}, "at least one of board, variant", []),
         ({CONF_VARIANT: "STM32F9"}, "Unknown value 'STM32F9'", [CONF_VARIANT]),
         (
             {CONF_VARIANT: "STM32C5", CONF_BOARD: "b" * 128},

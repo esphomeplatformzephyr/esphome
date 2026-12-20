@@ -2,6 +2,7 @@ from argparse import Namespace
 import asyncio
 from collections.abc import Callable, Hashable
 import importlib
+import importlib.util
 import logging
 import os
 from pathlib import Path
@@ -1531,7 +1532,7 @@ def zephyr_toolchain_schema(variant_modules: dict[str, ModuleType]) -> cv.Schema
     """The <platform>: schema, limited to the platform's `variant_modules`."""
     return cv.Schema(
         {
-            cv.Required(CONF_VARIANT): cv.one_of(*variant_modules, upper=True),
+            cv.Optional(CONF_VARIANT): cv.one_of(*variant_modules, upper=True),
             cv.Optional(CONF_BOARD): cv.All(
                 cv.string_strict, cv.ByteLength(max=BOARD_MAX_LENGTH)
             ),
@@ -1541,6 +1542,64 @@ def zephyr_toolchain_schema(variant_modules: dict[str, ModuleType]) -> cv.Schema
             cv.Optional(CONF_TOOLCHAIN): cv.toolchain_enum((Toolchain.ZEPHYR,)),
         }
     )
+
+
+def _listed_board_variant(
+    board: str, variant_modules: dict[str, ModuleType], platform: str
+) -> str | None:
+    """The variant of `board` in the platform's generated board lists, None when they
+    don't have it or list its plain name for several variants."""
+    parts = parse_board_string(board)
+    target = f"{parts.name}{parts.qualifiers or ''}"
+    package = f"esphome.components.{platform}.zephyr_variants"
+    framework_types = dict.fromkeys(
+        manifest.framework_type
+        for module in variant_modules.values()
+        for manifest in module.VARIANT.manifests
+    )
+    variants: set[str] = set()
+    for framework_type in framework_types:
+        name = f"{package}.{framework_type}_boards"
+        # silabs has no lists
+        if importlib.util.find_spec(name) is None:
+            continue
+        boards = importlib.import_module(name).BOARDS
+        # A board listed by its name alone has one chip, whatever the qualifiers
+        if (info := boards.get(target) or boards.get(parts.name)) is not None:
+            return info["variant"]
+        if parts.qualifiers is None:
+            variants.update(
+                info["variant"]
+                for listed, info in boards.items()
+                if listed.startswith(f"{target}/")
+            )
+    return variants.pop() if len(variants) == 1 else None
+
+
+def _detect_variant(
+    config: ConfigType, variant_modules: dict[str, ModuleType], platform: str
+) -> ConfigType:
+    """Set `variant:` from a listed `board:`, or check that the two match."""
+    cv.has_at_least_one_key(CONF_BOARD, CONF_VARIANT)(config)
+    if (board := config.get(CONF_BOARD)) is None:
+        return config
+    variant = config.get(CONF_VARIANT)
+    board_variant = _listed_board_variant(board, variant_modules, platform)
+    if board_variant is None:
+        if variant is None:
+            raise cv.Invalid(
+                f"Board {board!r} is unknown; please specify the chip with the "
+                f"'{CONF_VARIANT}' option.",
+                [CONF_BOARD],
+            )
+        return config
+    if variant not in (None, board_variant):
+        raise cv.Invalid(
+            f"Option '{CONF_VARIANT}' ({variant}) does not match the selected board "
+            f"{board!r} ({board_variant}).",
+            [CONF_VARIANT],
+        )
+    return {**config, CONF_VARIANT: board_variant}
 
 
 def _resolve_board_source(config: ConfigType, board: str) -> Path:
@@ -1728,6 +1787,7 @@ def zephyr_config_schema(
     core[KEY_TARGET_PLATFORM] = platform
     core[KEY_TARGET_FRAMEWORK] = KEY_ZEPHYR
     config = zephyr_toolchain_schema(variant_modules)(config)
+    config = _detect_variant(config, variant_modules, platform)
     # The schema's toolchain: key, the command line or the default
     config = cv.resolve_toolchain(platform, (Toolchain.ZEPHYR,), Toolchain.ZEPHYR)(
         config
@@ -1775,15 +1835,6 @@ def zephyr_config_schema(
                 [CONF_FRAMEWORK, CONF_BOARD_SOURCE],
             )
         board_root = _resolve_board_source(framework, config[CONF_BOARD])
-    elif CONF_BOARD in config:
-        valid_boards = variant_module.VARIANT.boards
-        board = config[CONF_BOARD]
-        if valid_boards and board not in valid_boards:
-            raise cv.Invalid(
-                f"Board {board!r} is not valid for variant {variant!r}. "
-                f"See https://esphome.io/components/{platform}/ for valid boards.",
-                [CONF_BOARD],
-            )
     shields = framework[CONF_SHIELDS]
     if CONF_SHIELD_SOURCE in framework and not shields:
         raise cv.Invalid(
