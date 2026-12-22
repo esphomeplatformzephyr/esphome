@@ -876,6 +876,16 @@ def _pinctrl_node(board: str, label: str) -> Any:
     return node
 
 
+def node_status(board: str, label: str) -> str | None:
+    """The status of the node labeled `label`; None when the board has no such node."""
+
+    def build() -> str | None:
+        node = _labeled_node(board, label)
+        return None if node is None else node.status
+
+    return _cached_for_board(board, ("status", label), build)
+
+
 def rtt_node_exists(board: str, label: str) -> bool:
     """True if the board's devicetree has an RTT node labeled `label`, which a
     second node with that label would clash with."""

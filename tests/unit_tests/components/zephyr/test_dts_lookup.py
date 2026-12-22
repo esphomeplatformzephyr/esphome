@@ -55,6 +55,7 @@ from esphome.components.zephyr.dts_lookup import (
     get_watchdog_node_label,
     has_pinctrl_configured,
     log_board_capabilities,
+    node_status,
     resolve_uart_node_label,
     resolve_zephyr_bus,
 )
@@ -1892,6 +1893,22 @@ def test_has_pinctrl_configured_false_for_unknown_label(
     nodes = [FakeNode(labels=["uart0"], pinctrls=[object()])]
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
     assert has_pinctrl_configured("some_board", "uart9") is False
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [("rng", "disabled"), ("clk_hsi48", "okay"), ("clk_msi", None)],
+)
+def test_node_status(
+    monkeypatch: pytest.MonkeyPatch, label: str, expected: str | None
+) -> None:
+    CORE.data[KEY_ZEPHYR] = empty_zephyr_data()
+    nodes = [
+        FakeNode(labels=["rng"], status="disabled"),
+        FakeNode(labels=["clk_hsi48"], status="okay"),
+    ]
+    monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: FakeEdt(nodes))
+    assert node_status("some_board", label) == expected
 
 
 class _FakePinCtrl:

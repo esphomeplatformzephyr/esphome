@@ -7,6 +7,7 @@ from esphome.components.zephyr.const import (
     CONF_RUNNER,
     KEY_BOOTLOADER,
 )
+from esphome.components.zephyr.dts_lookup import node_status
 from esphome.components.zephyr.partitions import BootLayout
 from esphome.components.zephyr.variants import (
     ZEPHYR_MAINLINE,
@@ -90,6 +91,7 @@ def config_schema(config: ConfigType) -> ConfigType:
 
 def to_code(config: ConfigType) -> None:
     from esphome.components.zephyr import (
+        zephyr_add_overlay,
         zephyr_add_prj_conf,
         zephyr_add_sysbuild_conf,
         zephyr_data,
@@ -107,6 +109,13 @@ def to_code(config: ConfigType) -> None:
     # get_mac_address_raw() (zephyr/core.cpp) derives the MAC from the unique ID via hwinfo.
     zephyr_add_prj_conf("HWINFO", True)
     zephyr_entropy_to_code(VARIANT.rng_compat)
+    board = config[CONF_BOARD]
+    # Boards that leave the RNG off may leave its 48 MHz clock off too
+    if node_status(board, "rng") != "okay":
+        if node_status(board, "clk_hsi48") is not None:
+            zephyr_add_overlay('&clk_hsi48 { status = "okay"; };')
+        else:
+            zephyr_add_overlay('&clk_msi { status = "okay"; msi-range = <11>; };')
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

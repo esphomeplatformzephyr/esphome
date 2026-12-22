@@ -12,6 +12,7 @@ from esphome.components.stm32.zephyr_variants import (
     VARIANT_MODULES,
     stm32_family,
     stm32c5,
+    stm32l4,
     zephyr_boards,
 )
 from esphome.components.zephyr import (
@@ -143,6 +144,35 @@ def test_to_code_picks_the_entropy_source(
     assert [r.getMessage() for r in caplog.records if r.name == zephyr.__name__] == (
         warnings
     )
+
+
+@pytest.mark.parametrize(
+    ("statuses", "clocks"),
+    [
+        (
+            {"rng": "disabled", "clk_hsi48": "disabled", "clk_msi": "disabled"},
+            ['&clk_hsi48 { status = "okay"; };'],
+        ),
+        (
+            {"rng": "disabled", "clk_msi": "disabled"},
+            ['&clk_msi { status = "okay"; msi-range = <11>; };'],
+        ),
+        ({"rng": "okay", "clk_msi": "disabled"}, []),
+    ],
+)
+def test_stm32l4_enables_the_clock_of_an_rng_the_board_leaves_off(
+    rng_label: Callable[[str | None], None],
+    monkeypatch: pytest.MonkeyPatch,
+    statuses: dict[str, str],
+    clocks: list[str],
+) -> None:
+    rng_label("rng")
+    monkeypatch.setattr(stm32l4, "node_status", lambda _, label: statuses.get(label))
+
+    stm32l4.to_code(stm32l4.config_schema({CONF_FRAMEWORK: {}}))
+
+    lines = zephyr_data()[KEY_OVERLAY][""].splitlines()
+    assert [line for line in lines if line.startswith("&clk_")] == clocks
 
 
 def test_family_to_code() -> None:
