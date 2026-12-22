@@ -886,21 +886,6 @@ def rtt_node_exists(board: str, label: str) -> bool:
     )
 
 
-def clock_enabled(board: str, label: str) -> bool:
-    """True if the clock node labeled `label` has status "okay"; False if it is
-    disabled or missing."""
-
-    def build() -> bool:
-        node = _labeled_node(board, label)
-        return node is not None and node.status == "okay"
-
-    return _cached_for_board(
-        board,
-        ("clock", label),
-        build,
-    )
-
-
 def has_pinctrl_configured(board: str, label: str) -> bool:
     """Return True if the node with devicetree label `label`, or an ancestor, has a
     pinctrl-<N> property. Checks ancestors because some vendors (e.g. Renesas RA's

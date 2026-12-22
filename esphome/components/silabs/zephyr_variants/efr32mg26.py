@@ -106,7 +106,7 @@ def config_schema(config: ConfigType) -> ConfigType:
     config[CONF_FRAMEWORK][CONF_ADVANCED] = _ADVANCED_SCHEMA(
         config[CONF_FRAMEWORK].get(CONF_ADVANCED, {})
     )
-    resolved = resolve_variant(VARIANT, config, "EFR32MG26 support")
+    resolved = resolve_variant(VARIANT, config)
     if (
         CONF_COMMANDER_VERSION in config[CONF_FRAMEWORK][CONF_ADVANCED]
         and resolved.manifest.framework_type != "silabs"

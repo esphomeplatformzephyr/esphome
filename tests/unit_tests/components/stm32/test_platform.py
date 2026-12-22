@@ -91,7 +91,7 @@ def test_config_schema_keeps_the_board_and_framework() -> None:
         ),
         (
             {CONF_VARIANT: "STM32C5", CONF_FRAMEWORK: {CONF_VERSION: "4.4.0"}},
-            "requires zephyr >= 4.5.0",
+            "requires zephyr >= 4.5.1",
             [CONF_FRAMEWORK, CONF_VERSION],
         ),
     ],

@@ -7,7 +7,6 @@ import time
 import esphome.codegen as cg
 from esphome.components.zephyr import (
     zephyr_add_cdc_acm_rate_callback,
-    zephyr_add_overlay,
     zephyr_add_prj_conf,
     zephyr_add_sysbuild_conf,
     zephyr_data,
@@ -27,7 +26,6 @@ from esphome.components.zephyr.const import (
     declare_component_id,
     zephyr_ns,
 )
-from esphome.components.zephyr.dts_lookup import clock_enabled, has_pinctrl_configured
 from esphome.components.zephyr.partitions import BootLayout
 from esphome.components.zephyr.variants import (
     ZEPHYR_MAINLINE,
@@ -62,6 +60,9 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     name=VARIANT_STM32C5,
     family_module=stm32_family,
     manifest=ZEPHYR_MAINLINE,
+    # xiao_stm32c5 leaves clk48, the RNG's clock, off in 4.5.0
+    default_versions={"zephyr": cv.Version(4, 5, 1)},
+    min_versions={"zephyr": cv.Version(4, 5, 1)},
     boot=BootLayout(0x0),
     # Seeed's TinyUF2 bootloader keeps 0x0-0x8000.
     board_boot={
@@ -93,7 +94,7 @@ def config_schema(config: ConfigType) -> ConfigType:
     bootloader = config[CONF_FRAMEWORK][CONF_ADVANCED][CONF_BOOTLOADER]
     config[CONF_BOARD] = qualify_board(VARIANT, config[CONF_BOARD])
     _xiao_config_schema(config)
-    resolved = resolve_variant(VARIANT, config, "mainline STM32 support")
+    resolved = resolve_variant(VARIANT, config)
     set_variant_core_data(
         resolved,
         config,
@@ -181,16 +182,6 @@ def _xiao_to_code(config: ConfigType) -> None:
         else:
             # MCUboot is built without USB, so the board's USB console does not exist in it.
             zephyr_add_prj_conf("UART_CONSOLE", False, image="mcuboot")
-        # The board DTS has no USB clock or pins; each is added only while it is missing.
-        if not clock_enabled(config[CONF_BOARD], "clk48"):
-            # HSE is 48 MHz on this board.
-            zephyr_add_overlay(
-                '&clk48 { clocks = <&rcc STM32_SRC_HSE CK48_SEL(3)>; status = "okay"; };'
-            )
-        if not has_pinctrl_configured(config[CONF_BOARD], "usb"):
-            zephyr_add_overlay(
-                '&usb { pinctrl-0 = <&usb_dm_pa11 &usb_dp_pa12>; pinctrl-names = "default"; };'
-            )
 
 
 @coroutine_with_priority(CoroPriority.DIAGNOSTICS)

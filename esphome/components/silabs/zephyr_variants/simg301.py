@@ -38,6 +38,7 @@ _ADVANCED_SCHEMA: cv.Schema = ADVANCED_SCHEMA
 VARIANT: ZephyrVariant = ZephyrVariant(
     name=VARIANT_SIMG301,
     family_module=silabs_family,
+    # First supports the six301 SoC in 4.5.0
     manifest=ZEPHYR_MAINLINE,
     # Resets from the start of flash (simg301_ek2719a.dts boot_partition@0).
     boot=BootLayout(0x0),
@@ -69,7 +70,7 @@ def config_schema(config: ConfigType) -> ConfigType:
     config[CONF_FRAMEWORK][CONF_ADVANCED] = _ADVANCED_SCHEMA(
         config[CONF_FRAMEWORK].get(CONF_ADVANCED, {})
     )
-    resolved = resolve_variant(VARIANT, config, "the six301 SoC support first in 4.5.0")
+    resolved = resolve_variant(VARIANT, config)
     set_variant_core_data(
         resolved,
         config,

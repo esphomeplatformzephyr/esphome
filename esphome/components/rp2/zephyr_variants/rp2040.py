@@ -135,7 +135,7 @@ def config_schema(config: ConfigType) -> ConfigType:
     declare_bootsel_touch(config[CONF_FRAMEWORK][CONF_ADVANCED])
     bootloader = config[CONF_FRAMEWORK][CONF_ADVANCED][CONF_BOOTLOADER]
     config[CONF_BOARD] = qualify_board(VARIANT, config[CONF_BOARD])
-    resolved = resolve_variant(VARIANT, config, "RP2040 support")
+    resolved = resolve_variant(VARIANT, config)
     set_variant_core_data(
         resolved,
         config,

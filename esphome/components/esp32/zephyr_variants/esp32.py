@@ -125,7 +125,7 @@ def config_schema(config: ConfigType) -> ConfigType:
         config[CONF_FRAMEWORK].get(CONF_ADVANCED, {})
     )
     config[CONF_BOARD] = qualify_board(VARIANT, config[CONF_BOARD])
-    resolved = resolve_variant(VARIANT, config, "mainline ESP32 support")
+    resolved = resolve_variant(VARIANT, config)
     set_variant_core_data(
         resolved,
         config,

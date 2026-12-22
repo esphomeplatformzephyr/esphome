@@ -109,9 +109,6 @@ def test_to_code_builds_uf2_and_touch_only_on_the_xiao(
     _state(tmp_path, board)
     with (
         patch(f"{_C5}.zephyr_add_prj_conf") as mock_conf,
-        patch(f"{_C5}.zephyr_add_overlay"),
-        patch(f"{_C5}.clock_enabled", return_value=True),
-        patch(f"{_C5}.has_pinctrl_configured", return_value=True),
         patch.object(stm32c5.cg, "add_define") as mock_define,
         patch.object(CORE, "add_job") as mock_job,
     ):
@@ -132,9 +129,6 @@ def test_to_code_turns_off_the_mcuboot_console_on_the_xiao(tmp_path: Path) -> No
     CORE.data[KEY_ZEPHYR]["bootloader"] = BOOTLOADER_MCUBOOT
     with (
         patch(f"{_C5}.zephyr_add_prj_conf") as mock_conf,
-        patch(f"{_C5}.zephyr_add_overlay"),
-        patch(f"{_C5}.clock_enabled", return_value=True),
-        patch(f"{_C5}.has_pinctrl_configured", return_value=True),
         patch.object(stm32c5.cg, "add_define") as mock_define,
         patch.object(CORE, "add_job") as mock_job,
     ):
@@ -142,33 +136,6 @@ def test_to_code_turns_off_the_mcuboot_console_on_the_xiao(tmp_path: Path) -> No
     mock_conf.assert_called_once_with("UART_CONSOLE", False, image="mcuboot")
     mock_define.assert_not_called()
     mock_job.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("clk48", "usb_pins", "expected"),
-    [
-        (False, False, ["&clk48", "&usb"]),
-        (True, False, ["&usb"]),
-        (False, True, ["&clk48"]),
-        (True, True, []),
-    ],
-)
-def test_to_code_adds_usb_clock_and_pins_only_while_the_board_lacks_them(
-    tmp_path: Path, clk48: bool, usb_pins: bool, expected: list[str]
-) -> None:
-    _state(tmp_path)
-    with (
-        patch(f"{_C5}.zephyr_add_prj_conf"),
-        patch(f"{_C5}.zephyr_add_overlay") as mock_overlay,
-        patch(f"{_C5}.clock_enabled", return_value=clk48) as mock_enabled,
-        patch(f"{_C5}.has_pinctrl_configured", return_value=usb_pins),
-        patch.object(stm32c5.cg, "add_define"),
-        patch.object(CORE, "add_job"),
-    ):
-        stm32c5._xiao_to_code({CONF_BOARD: XIAO, CONF_FRAMEWORK: {CONF_ADVANCED: {}}})
-    added = [call.args[0].split()[0] for call in mock_overlay.call_args_list]
-    assert added == expected
-    mock_enabled.assert_called_once_with(XIAO, "clk48")
 
 
 def test_find_uf2_disk_skips_other_tinyuf2_boards() -> None:

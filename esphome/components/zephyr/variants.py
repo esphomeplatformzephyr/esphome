@@ -4,6 +4,7 @@ Each platform lists its chips in its own ``zephyr_variants`` package; a chip's m
 holds its ``ZephyrVariant`` and its ``config_schema`` and ``to_code``.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
@@ -174,6 +175,9 @@ class ZephyrVariant:
     manifest: ZephyrManifest
     # Other manifests `framework: type:` may select, e.g. mainline Zephyr beside NCS
     alt_manifests: tuple[ZephyrManifest, ...] = ()
+    # By `framework: type:`; ignored once the manifest's own is later
+    default_versions: Mapping[str, cv.Version] = field(default_factory=dict, hash=False)
+    min_versions: Mapping[str, cv.Version] = field(default_factory=dict, hash=False)
     # Toolchain identifiers supported by this variant (StrEnum values from esphome.const.Toolchain).
     valid_toolchains: tuple[str, ...] = ("platformio",)
     # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"
@@ -430,14 +434,36 @@ def qualify_board(
     return qualified
 
 
-def resolve_variant(
-    variant: ZephyrVariant, config: ConfigType, min_version_reason: str
-) -> ZephyrVariantResolved:
-    """Resolve `framework: type:`, `version:` and `source:` of a variant's config.
+def _default_and_min_version(
+    variant: ZephyrVariant, manifest: ZephyrManifest
+) -> tuple[cv.Version, cv.Version]:
+    """The latest of the manifest's, the family's and the variant's; the default is
+    never below the minimum."""
 
-    ``min_version_reason`` says why the manifest's minimum exists, e.g. "mainline STM32
-    support".
-    """
+    def latest(version: cv.Version, *overrides: Mapping[str, cv.Version]) -> cv.Version:
+        later = [
+            o[manifest.framework_type]
+            for o in overrides
+            if manifest.framework_type in o
+        ]
+        return max([version, *later], key=_release_order)
+
+    family = variant.family_module
+    minimum = latest(
+        manifest.min_version, getattr(family, "MIN_VERSIONS", {}), variant.min_versions
+    )
+    default = latest(
+        cv.Version.parse(manifest.default_version),
+        getattr(family, "DEFAULT_VERSIONS", {}),
+        variant.default_versions,
+    )
+    return max(default, minimum, key=_release_order), minimum
+
+
+def resolve_variant(
+    variant: ZephyrVariant, config: ConfigType
+) -> ZephyrVariantResolved:
+    """Resolve `framework: type:`, `version:` and `source:` of a variant's config."""
     framework = config[CONF_FRAMEWORK]
     framework_types = [m.framework_type for m in variant.manifests]
     framework_type = framework.get(CONF_TYPE)
@@ -456,6 +482,7 @@ def resolve_variant(
             [CONF_FRAMEWORK, CONF_SOURCE],
         )
 
+    default_version, min_version = _default_and_min_version(variant, manifest)
     source = framework.get(CONF_SOURCE)
     if source is None and manifest.requires_source_reason is not None:
         raise cv.Invalid(
@@ -470,9 +497,9 @@ def resolve_variant(
         with cv.prepend_path([CONF_FRAMEWORK, CONF_SOURCE]):
             version_str = resolve_sdk_source_version(source, framework[CONF_REFRESH])
     else:
-        version_str = str(framework.get(CONF_VERSION, manifest.default_version))
+        version_str = str(framework.get(CONF_VERSION, default_version))
         if version_str == VERSION_RECOMMENDED:
-            version_str = manifest.default_version
+            version_str = str(default_version)
 
     try:
         version = cv.Version.parse(version_str)
@@ -481,18 +508,18 @@ def resolve_variant(
         raise cv.Invalid(
             f"'{version_str}' is not a version number", [CONF_FRAMEWORK, CONF_VERSION]
         ) from err
-    if version_order < _release_order(manifest.min_version):
+    if version_order < _release_order(min_version):
         raise cv.Invalid(
-            f"{variant.name} requires {manifest.framework_type} >= {manifest.min_version} "
-            f"({min_version_reason}). Got {version_str}.",
+            f"{variant.name} requires {manifest.framework_type} >= {min_version}. "
+            f"Got {version_str}.",
             [CONF_FRAMEWORK, CONF_VERSION],
         )
-    if source is None and version != cv.Version.parse(manifest.default_version):
+    if source is None and version != default_version:
         _LOGGER.warning(
             "The selected %s version is not the recommended one (%s). "
             "If there are connectivity or build issues please remove the manual version.",
             manifest.framework_type,
-            manifest.default_version,
+            default_version,
         )
     return ZephyrVariantResolved(variant, manifest, version)
 

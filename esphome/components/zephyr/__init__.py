@@ -1457,7 +1457,7 @@ _MODULE_SCHEMA = cv.All(
 _FRAMEWORK_SCHEMA: cv.Schema = cv.Schema(
     {
         cv.Optional(CONF_TYPE): cv.string_strict,
-        # "recommended" is the manifest's default version, the same as leaving it out
+        # "recommended" is the default version, the same as leaving it out
         cv.Optional(CONF_VERSION): cv.string_strict,
         # Overrides the selected manifest repository with a fork/branch/ref or a
         # `local:` path to an already-initialized west workspace. `url` may be omitted to
