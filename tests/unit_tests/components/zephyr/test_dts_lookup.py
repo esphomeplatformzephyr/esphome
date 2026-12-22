@@ -31,7 +31,7 @@ from esphome.components.zephyr.dts_lookup import (
     _stock_zip,
     devicetree_zip,
     get_console_uart_label,
-    get_rng_node_label,
+    get_rng_node_ref,
     get_watchdog_node_label,
     resolve_uart_node_label,
 )
@@ -1191,11 +1191,17 @@ def _rng(label: str, status: str = "okay") -> _FakeNode:
         # The SoC file ships it disabled; the variant enables it
         ([_FakeNode(["usart1"], []), _rng("rng", "disabled")], "st,stm32-rng", "rng"),
         ([_rng("rng")], "st,stm32-rng", "rng"),
-        # A matching node without a label can't be referenced
+        # A labelled node wins over an earlier one without a label
         (
             [_FakeNode([], [], compats=["st,stm32-rng"]), _rng("rng2")],
             "st,stm32-rng",
             "rng2",
+        ),
+        # The only one has no label, so it comes by its path
+        (
+            [_FakeNode([], [], path="/soc/rng@420c0800", compats=["st,stm32-rng"])],
+            "st,stm32-rng",
+            "{/soc/rng@420c0800}",
         ),
         ([_FakeNode(["usart1"], [])], "st,stm32-rng", None),
         # Another vendor's compatible
@@ -1206,7 +1212,7 @@ def _rng(label: str, status: str = "okay") -> _FakeNode:
         ),
     ],
 )
-def test_rng_node_label(
+def test_rng_node_ref(
     board_edt: Callable[..., _FakeEdt],
     nodes: list[_FakeNode],
     compat: str,
@@ -1215,7 +1221,7 @@ def test_rng_node_label(
     edt = board_edt(nodes)
     # Read once per board and compatible
     for _ in range(2):
-        assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
+        assert get_rng_node_ref("nucleo_c5a3zg", compat) == expected
     assert edt.scans == 1
 
 
@@ -1231,14 +1237,14 @@ def test_rng_node_label(
         ),
     ],
 )
-def test_rng_node_label_from_zephyr_entropy(
+def test_rng_node_ref_from_zephyr_entropy(
     board_edt: Callable[..., _FakeEdt], entropy: _FakeNode, expected: str
 ) -> None:
     edt = board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
-    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    assert get_rng_node_ref("nucleo_c5a3zg", "st,stm32-rng") == expected
     # The chosen node is read once too
     edt.chosen_nodes = {}
-    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    assert get_rng_node_ref("nucleo_c5a3zg", "st,stm32-rng") == expected
 
 
 @pytest.mark.parametrize(
@@ -1354,6 +1360,61 @@ def test_watchdog_node_label_unlabeled_alias(
     assert [r.getMessage() for r in caplog.records] == [message]
 
 
+@pytest.mark.parametrize(
+    ("wwdg", "iwdg", "expected", "warnings"),
+    [
+        # The fallback skips the unlisted one
+        (("disabled", []), ("disabled", []), ("iwdg", False), []),
+        # An alias to an unlisted one counts as no alias (nucleo_f401re)
+        (
+            ("okay", ["watchdog0"]),
+            ("disabled", []),
+            ("iwdg", False),
+            [
+                (
+                    "Board 'nucleo_c5a3zg': its watchdog0 alias names "
+                    "/soc/watchdog@40002c00, which is st,stm32-window-watchdog, not "
+                    "in the variant's compatible_watchdogs; using iwdg instead"
+                )
+            ],
+        ),
+        # An alias to a listed one (nucleo_c5a3zg)
+        (("okay", []), ("okay", ["watchdog0"]), ("iwdg", True), []),
+    ],
+)
+def test_watchdog_node_label_variant_compatibles(
+    board_edt: Callable[..., _FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    wwdg: tuple[str, list[str]],
+    iwdg: tuple[str, list[str]],
+    expected: tuple[str | None, bool],
+    warnings: list[str],
+) -> None:
+    """A watchdog whose compatible the variant doesn't list is never picked."""
+    board_edt(
+        [
+            _FakeNode(
+                ["wwdg"],
+                [],
+                status=wwdg[0],
+                path="/soc/watchdog@40002c00",
+                aliases=wwdg[1],
+                matching_compat="st,stm32-window-watchdog",
+            ),
+            _FakeNode(
+                ["iwdg"],
+                [],
+                status=iwdg[0],
+                aliases=iwdg[1],
+                matching_compat=_WDT_COMPAT,
+            ),
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
+        assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    assert [r.getMessage() for r in caplog.records] == warnings
+
+
 def _console(node: _FakeNode | None) -> dict[str, _FakeNode]:
     return {} if node is None else {"zephyr,console": node}
 
@@ -1439,58 +1500,3 @@ def test_resolve_uart_node_label_rejects_a_missing_uart(
     board_edt(nodes)
     with pytest.raises(EsphomeError, match=error):
         resolve_uart_node_label("nucleo_c5a3zg", name)
-
-
-@pytest.mark.parametrize(
-    ("wwdg", "iwdg", "expected", "warnings"),
-    [
-        # The fallback skips the unlisted one
-        (("disabled", []), ("disabled", []), ("iwdg", False), []),
-        # An alias to an unlisted one counts as no alias (nucleo_f401re)
-        (
-            ("okay", ["watchdog0"]),
-            ("disabled", []),
-            ("iwdg", False),
-            [
-                (
-                    "Board 'nucleo_c5a3zg': its watchdog0 alias names "
-                    "/soc/watchdog@40002c00, which is st,stm32-window-watchdog, not "
-                    "in the variant's compatible_watchdogs; using iwdg instead"
-                )
-            ],
-        ),
-        # An alias to a listed one (nucleo_c5a3zg)
-        (("okay", []), ("okay", ["watchdog0"]), ("iwdg", True), []),
-    ],
-)
-def test_watchdog_node_label_variant_compatibles(
-    board_edt: Callable[..., _FakeEdt],
-    caplog: pytest.LogCaptureFixture,
-    wwdg: tuple[str, list[str]],
-    iwdg: tuple[str, list[str]],
-    expected: tuple[str | None, bool],
-    warnings: list[str],
-) -> None:
-    """A watchdog whose compatible the variant doesn't list is never picked."""
-    board_edt(
-        [
-            _FakeNode(
-                ["wwdg"],
-                [],
-                status=wwdg[0],
-                path="/soc/watchdog@40002c00",
-                aliases=wwdg[1],
-                matching_compat="st,stm32-window-watchdog",
-            ),
-            _FakeNode(
-                ["iwdg"],
-                [],
-                status=iwdg[0],
-                aliases=iwdg[1],
-                matching_compat=_WDT_COMPAT,
-            ),
-        ]
-    )
-    with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
-        assert get_watchdog_node_label("nucleo_c5a3zg") == expected
-    assert [r.getMessage() for r in caplog.records] == warnings
