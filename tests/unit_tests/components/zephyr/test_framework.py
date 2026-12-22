@@ -46,6 +46,7 @@ from esphome.const import (
     TYPE_LOCAL,
 )
 from esphome.core import CORE, EsphomeError
+import esphome.final_validate as fv
 from esphome.framework_helpers import get_python_env_executable_path
 from tests.unit_tests.components.zephyr.zephyr_state import empty_zephyr_data
 
@@ -1099,6 +1100,31 @@ def test_build_env_keeps_a_configured_tool_root(
 
     assert env["DTC_ROOT"] == "/configured/dtc"
     assert env["GIT_ROOT"] == str(Path("/usr/bin"))
+
+
+@pytest.mark.parametrize(
+    ("env_vars", "banned"),
+    [
+        ({"APPLICATION_CONFIG_DIR": "mine"}, "APPLICATION_CONFIG_DIR"),
+        ({"CONF_FILE": "mine"}, "CONF_FILE"),
+        ({"DTC_OVERLAY_FILE": "mine"}, "DTC_OVERLAY_FILE"),
+        ({"conf_file": "mine"}, "conf_file"),
+        ({"EXTRA_DTC_OVERLAY_FILE": "mine"}, None),
+    ],
+)
+def test_validate_environment_variables(
+    env_vars: dict[str, str], banned: str | None
+) -> None:
+    """Each banned name would make Zephyr skip the prj.conf or app.overlay ESPHome writes."""
+    token = fv.full_config.set({CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: env_vars}})
+    try:
+        if banned is None:
+            framework.validate_environment_variables({})
+        else:
+            with pytest.raises(cv.Invalid, match=f"must not set {banned}$"):
+                framework.validate_environment_variables({})
+    finally:
+        fv.full_config.reset(token)
 
 
 def test_build_env_searches_the_configured_path_first(

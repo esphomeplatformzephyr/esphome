@@ -9,6 +9,7 @@ from esphome.components.zephyr import dts_lookup, zephyr_claim_cdc_acm, zephyr_d
 from esphome.components.zephyr.const import KEY_OVERLAY
 from esphome.config import read_config
 from esphome.core import CORE, EsphomeError
+from esphome.final_validate import full_config
 from tests.unit_tests.components.zephyr.zephyr_state import FakeEdt, FakeNode
 
 STM32 = "stm32:\n  variant: STM32C5"
@@ -41,13 +42,17 @@ def generate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def _generate(
         platform: str, nodes: list[FakeNode], uarts: str, logger: str = "logger:"
     ) -> list[str]:
-        edt = FakeEdt(nodes, {"zephyr,console": nodes[0]})
+        edt = FakeEdt(
+            nodes, {"zephyr,console": nodes[0], "zephyr,entropy": FakeNode(["rng"])}
+        )
         monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
         path = tmp_path / "test.yaml"
         path.write_text(f"esphome:\n  name: test\n{platform}\n{logger}\nuart:\n{uarts}")
         CORE.config_path = path
         CORE.config = read_config({})
         assert CORE.config is not None
+        # reset_full_config's empty one would hide the config from code generation
+        full_config.set(CORE.config)
         generate_cpp_contents(CORE.config)
         return [
             line.split("DT_NODELABEL(")[1].split(")")[0]

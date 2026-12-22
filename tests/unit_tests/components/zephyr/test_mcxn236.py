@@ -13,7 +13,7 @@ from esphome.components.zephyr.const import (
     KEY_BOOTLOADER,
 )
 from esphome.const import CONF_BOARD, CONF_WATCHDOG_TIMEOUT
-from esphome.core import TimePeriod
+from esphome.core import EsphomeError, TimePeriod
 
 BOARD = "frdm_mcxn236"
 _ZEPHYR = "esphome.components.zephyr"
@@ -38,7 +38,8 @@ def _run_to_code(
             f"{_ZEPHYR}.zephyr_data",
             return_value={KEY_BOOTLOADER: bootloader, KEY_BOARD: BOARD},
         ),
-        patch(f"{_ZEPHYR}.get_rng_node_label", return_value=rng_label) as mock_rng,
+        patch(f"{_ZEPHYR}.zephyr_variant_name", return_value="MCXN236"),
+        patch(f"{_ZEPHYR}.get_rng_node_ref", return_value=rng_label) as mock_rng,
         patch.object(mcxn236.cg, "add_build_flag"),
         patch.object(mcxn236.cg, "add_define"),
     ):
@@ -83,11 +84,9 @@ def test_to_code_uses_the_trng_when_the_soc_has_one() -> None:
     )
 
 
-def test_to_code_falls_back_to_the_test_rng_without_a_trng() -> None:
-    mock_conf, mock_overlay, _, _ = _run_to_code(rng_label=None)
-    mock_conf.assert_any_call("TEST_RANDOM_GENERATOR", True)
-    assert "ENTROPY_GENERATOR" not in _conf_names(mock_conf)
-    mock_overlay.assert_not_called()
+def test_to_code_needs_the_trng() -> None:
+    with pytest.raises(EsphomeError, match="does not allow an insecure"):
+        _run_to_code(rng_label=None)
 
 
 @pytest.mark.parametrize(

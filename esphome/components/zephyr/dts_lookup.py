@@ -18,8 +18,8 @@ import zlib
 
 import yaml
 
-from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
+from esphome.core.config import environment_variables
 from esphome.helpers import write_file, write_file_if_changed
 
 from .const import (
@@ -133,7 +133,7 @@ def _stock_zip() -> Path | None:
 
     data = zephyr_data()
     if (
-        CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
+        environment_variables()
         or any(
             data[key] is not None
             for key in (KEY_BOARD_ROOT, KEY_APP_OVERLAY, "sdk_source")
@@ -600,20 +600,38 @@ def _find_node_label_by_compat(
                 return node.labels[0]
         return None
 
-    name = ("compat", compat, "okay") if enabled_only else ("compat", compat)
+    name = ("label", compat, "okay") if enabled_only else ("label", compat)
     return _cached_for_board(board, name, build)
 
 
-def get_rng_node_label(board: str, compat: str) -> str | None:
+def _find_node_ref_by_compat(board: str, compat: str) -> str | None:
+    """The first ``compat`` node as ``&`` takes it, enabled or not: a labelled one's
+    label, else the first one's ``{path}``, or None if the board has no such node. Read
+    once per board."""
+
+    def build() -> str | None:
+        path = None
+        for node in _get_edt(board).nodes:
+            if compat not in node.compats:
+                continue
+            if node.labels:
+                return node.labels[0]
+            path = path or f"{{{node.path}}}"
+        return path
+
+    return _cached_for_board(board, ("compat", compat), build)
+
+
+def get_rng_node_ref(board: str, compat: str) -> str | None:
     """The board's RNG as ``&`` takes it: the ``zephyr,entropy`` node, else the first
-    labelled ``compat`` node, which SoC files may ship disabled. An unlabelled chosen
-    node comes as ``{path}``."""
+    ``compat`` node, labelled ones first, which SoC files may ship disabled. An
+    unlabelled node comes as ``{path}``."""
 
     def build() -> str | None:
         node = _get_edt(board).chosen_node("zephyr,entropy")
         if node is not None:
             return node.labels[0] if node.labels else f"{{{node.path}}}"
-        return _find_node_label_by_compat(board, compat)
+        return _find_node_ref_by_compat(board, compat)
 
     return _cached_for_board(board, ("rng", compat), build)
 

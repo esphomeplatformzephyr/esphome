@@ -34,6 +34,12 @@ def CONFIG_SCHEMA(config: ConfigType) -> ConfigType:
     return zephyr_config_schema(config, VARIANT_MODULES, PLATFORM_SILABS)
 
 
+def FINAL_VALIDATE_SCHEMA(config: ConfigType) -> None:
+    from esphome.components.zephyr.framework import validate_environment_variables
+
+    validate_environment_variables(config)
+
+
 @coroutine_with_priority(CoroPriority.PLATFORM)
 async def to_code(config: ConfigType) -> None:
     if CORE.using_toolchain_zephyr:

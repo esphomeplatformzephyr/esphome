@@ -1990,6 +1990,9 @@ def _validate_signed_ota_keys(config: ConfigType) -> ConfigType:
 
 def final_validate(config) -> None:
     if CORE.using_toolchain_zephyr:
+        from esphome.components.zephyr.framework import validate_environment_variables
+
+        validate_environment_variables(config)
         return
     # Imported locally to avoid circular import issues
     from esphome.components.psram import (

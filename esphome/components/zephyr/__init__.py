@@ -20,6 +20,8 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADVANCED,
     CONF_BOARD,
+    CONF_COMPILE_PROCESS_LIMIT,
+    CONF_ESPHOME,
     CONF_FRAMEWORK,
     CONF_LOG_LEVEL,
     CONF_NAME,
@@ -47,7 +49,11 @@ from esphome.const import (
     Toolchain,
 )
 from esphome.core import CORE, CoroPriority, EsphomeError, coroutine_with_priority
-from esphome.core.config import BOARD_MAX_LENGTH, debug_scheduler_enabled
+from esphome.core.config import (
+    BOARD_MAX_LENGTH,
+    debug_scheduler_enabled,
+    environment_variables,
+)
 from esphome.cpp_generator import MockObj
 from esphome.helpers import copy_file_if_changed, write_file_if_changed
 from esphome.storage_json import StorageJSON
@@ -104,7 +110,7 @@ from .dts_lookup import (  # noqa: F401
     board_has_pm_states,
     get_can_controller_labels,
     get_console_uart_name,
-    get_rng_node_label,
+    get_rng_node_ref,
     get_silabs_adc0_analog_buses,
     get_uart_controller_labels,
     get_uart_port_name,
@@ -345,21 +351,28 @@ def zephyr_add_overlay(content: str, image: str = "") -> None:
     data[KEY_OVERLAY][image] += textwrap.dedent(content)
 
 
-def zephyr_entropy_to_code(rng_compat: str | None, advice: str = "") -> None:
+def zephyr_entropy_to_code(
+    rng_compat: str | None, advice: str = "", *, allow_insecure: bool = False
+) -> None:
     """Give random_bytes() an entropy source: the board's zephyr,entropy choice, else
-    the SoC's first `rng_compat` node, enabled and chosen; else Zephyr's insecure test
-    generator.
-    `rng_compat` None: the chip has no hardware source to use. `advice` ends the
-    warning the test generator gets."""
+    the SoC's first `rng_compat` node, enabled and chosen; else, with `allow_insecure`,
+    Zephyr's insecure test generator. Raises EsphomeError without it.
+    `rng_compat` None: the chip has no hardware source to use. `allow_insecure` is for
+    variants with such chips. `advice` ends the warning the test generator gets."""
     board = zephyr_data()[KEY_BOARD]
-    if rng_compat is not None and (label := get_rng_node_label(board, rng_compat)):
+    if rng_compat is not None and (ref := get_rng_node_ref(board, rng_compat)):
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
         # Zephyr reads only the chosen node; without it sys_rand_get() uses the cycle counter
         zephyr_add_overlay(
-            f'&{label} {{ status = "okay"; }};\n'
-            f"/ {{ chosen {{ zephyr,entropy = &{label}; }}; }};"
+            f'&{ref} {{ status = "okay"; }};\n'
+            f"/ {{ chosen {{ zephyr,entropy = &{ref}; }}; }};"
         )
         return
+    if not allow_insecure:
+        raise EsphomeError(
+            f"Board '{board}' has no hardware random number source ESPHome can use, and "
+            f"{zephyr_variant_name()} does not allow an insecure software one"
+        )
     zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
     _LOGGER.warning(
         "Board '%s' has no hardware random number source ESPHome can use, so an "
@@ -1887,6 +1900,9 @@ async def zephyr_toolchain_to_code(
     from .dts_lookup import log_board_capabilities
     from .framework import install_workspace_and_toolchain
 
+    # Core sets these at the end of code generation, too late for a proxy the install
+    # needs
+    os.environ.update(environment_variables())
     # Code generation reads the board's devicetree from the workspace; the compile
     # installs again for projects components ask for later
     install_workspace_and_toolchain()
@@ -2239,13 +2255,14 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
 
 def zephyr_board_cmake_args() -> list[str]:
     """CMake arguments for the board_source:, shields: and snippet_source: roots and
-    the shields, which the build and the devicetree step both need. Zephyr looks
-    for shields under BOARD_ROOT; it has no SHIELD_ROOT."""
+    the shields, which the build and the devicetree step both need. The roots are
+    absolute, as both run in the workspace. Zephyr looks for shields under BOARD_ROOT;
+    it has no SHIELD_ROOT."""
     data = zephyr_data()
     args = []
     # A shield beside its custom board shares that board's root
     if roots := dict.fromkeys(
-        str(root)
+        str(root.absolute())
         for root in (data[KEY_BOARD_ROOT], data[KEY_SHIELD_ROOT])
         if root is not None
     ):
@@ -2253,7 +2270,7 @@ def zephyr_board_cmake_args() -> list[str]:
     if shields := data[KEY_SHIELDS]:
         args.append(f"-DSHIELD={';'.join(shields)}")
     if (snippet_root := data[KEY_SNIPPET_ROOT]) is not None:
-        args.append(f"-DSNIPPET_ROOT={snippet_root}")
+        args.append(f"-DSNIPPET_ROOT={snippet_root.absolute()}")
     return args
 
 
@@ -2295,6 +2312,9 @@ def run_compile(args: Namespace, config: ConfigType) -> bool:
     env = get_build_env(
         python_executable, framework_path, sdk_path, resolve_ccache_path()
     )
+    if (limit := config[CONF_ESPHOME].get(CONF_COMPILE_PROCESS_LIMIT)) is not None:
+        # west's -j would not reach the app's build, which sysbuild starts on its own
+        env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(limit)
     if manifest is SILABS:
         from .commander_setup import check_and_install as commander_install
 
@@ -2324,7 +2344,7 @@ def run_compile(args: Namespace, config: ConfigType) -> bool:
 
     board = zephyr_data()[KEY_BOARD]
     build_dir = get_build_dir()
-    source_dir = CORE.relative_build_path("zephyr")
+    source_dir = build_dir.parent / "zephyr"
     pch_on = pch.pch_enabled()
     clean_changed_build(
         build_dir, generate_cmake_lists("Zephyr", pch_on, extra_modules)
@@ -2373,7 +2393,11 @@ def run_compile(args: Namespace, config: ConfigType) -> bool:
         west_cmd = [str(python_executable), "-m", "west", "build", "-d", str(build_dir)]
     forget_configured(build_dir)
     if not run_command_ok(
-        west_cmd, env=env, stream_output=True, cwd=str(framework_path)
+        west_cmd,
+        env=env,
+        stream_output=True,
+        cwd=str(framework_path),
+        clean_env=True,
     ):
         raise EsphomeError("Zephyr native build failed")
     save_configured(build_dir, fingerprint)

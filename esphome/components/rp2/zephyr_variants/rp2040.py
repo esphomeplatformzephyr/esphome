@@ -164,7 +164,7 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("REBOOT", True)
     zephyr_add_prj_conf("HWINFO", True)
     # No hardware RNG
-    zephyr_entropy_to_code(VARIANT.rng_compat)
+    zephyr_entropy_to_code(VARIANT.rng_compat, allow_insecure=True)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

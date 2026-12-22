@@ -49,7 +49,7 @@ from esphome.components.zephyr.dts_lookup import (
     get_i2c_controller_labels,
     get_pinctrl_group_property,
     get_pinctrl_states,
-    get_rng_node_label,
+    get_rng_node_ref,
     get_spi_controller_labels,
     get_uart_controller_labels,
     get_watchdog_node_label,
@@ -1300,11 +1300,17 @@ def _rng(label: str, status: str = "okay") -> FakeNode:
         # The SoC file ships it disabled; the variant enables it
         ([FakeNode(["usart1"], []), _rng("rng", "disabled")], "st,stm32-rng", "rng"),
         ([_rng("rng")], "st,stm32-rng", "rng"),
-        # A matching node without a label can't be referenced
+        # A labelled node wins over an earlier one without a label
         (
             [FakeNode([], [], compats=["st,stm32-rng"]), _rng("rng2")],
             "st,stm32-rng",
             "rng2",
+        ),
+        # The only one has no label, so it comes by its path
+        (
+            [FakeNode([], [], path="/soc/rng@420c0800", compats=["st,stm32-rng"])],
+            "st,stm32-rng",
+            "{/soc/rng@420c0800}",
         ),
         ([FakeNode(["usart1"], [])], "st,stm32-rng", None),
         # Another vendor's compatible
@@ -1315,7 +1321,7 @@ def _rng(label: str, status: str = "okay") -> FakeNode:
         ),
     ],
 )
-def test_rng_node_label(
+def test_rng_node_ref(
     board_edt: Callable[..., FakeEdt],
     nodes: list[FakeNode],
     compat: str,
@@ -1324,7 +1330,7 @@ def test_rng_node_label(
     edt = board_edt(nodes)
     # Read once per board and compatible
     for _ in range(2):
-        assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
+        assert get_rng_node_ref("nucleo_c5a3zg", compat) == expected
     assert edt.scans == 1
 
 
@@ -1340,14 +1346,14 @@ def test_rng_node_label(
         ),
     ],
 )
-def test_rng_node_label_from_zephyr_entropy(
+def test_rng_node_ref_from_zephyr_entropy(
     board_edt: Callable[..., FakeEdt], entropy: FakeNode, expected: str
 ) -> None:
     edt = board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
-    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    assert get_rng_node_ref("nucleo_c5a3zg", "st,stm32-rng") == expected
     # The chosen node is read once too
     edt.chosen_nodes = {}
-    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    assert get_rng_node_ref("nucleo_c5a3zg", "st,stm32-rng") == expected
 
 
 @pytest.mark.parametrize(
@@ -2383,9 +2389,9 @@ def test_uart_controller_labels_enabled_first(board_edt: Callable[..., None]) ->
     ]
 
 
-def test_rng_node_label_of_another_compatible(board_edt: Callable[..., None]) -> None:
+def test_rng_node_ref_of_another_compatible(board_edt: Callable[..., None]) -> None:
     board_edt([_rng("rng"), FakeNode(["trng"], compats=["nxp,els-trng"])])
-    assert get_rng_node_label("frdm_mcxn236", "nxp,els-trng") == "trng"
+    assert get_rng_node_ref("frdm_mcxn236", "nxp,els-trng") == "trng"
 
 
 @pytest.mark.parametrize(

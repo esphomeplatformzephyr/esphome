@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from esphome.const import Toolchain
+import esphome.config_validation as cv
+from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME, Toolchain
 from esphome.core import CORE, CoroPriority
 
 # Platforms whose to_code only hands a Zephyr toolchain build to zephyr
@@ -30,6 +31,17 @@ def test_to_code_runs_the_zephyr_code_generation_first(platform: str) -> None:
     ) as to_code:
         asyncio.run(module.to_code({"variant": variant}))
     to_code.assert_awaited_once_with({"variant": variant}, variants[variant])
+
+
+@pytest.mark.parametrize("platform", RUN_COMPILE_PLATFORMS)
+def test_final_validation_checks_the_environment_variables(platform: str) -> None:
+    module = importlib.import_module(f"esphome.components.{platform}")
+    CORE.toolchain = Toolchain.ZEPHYR
+    CORE.config = {
+        CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {"DTC_OVERLAY_FILE": "mine"}}
+    }
+    with pytest.raises(cv.Invalid, match="must not set DTC_OVERLAY_FILE"):
+        module.FINAL_VALIDATE_SCHEMA({})
 
 
 @pytest.mark.parametrize("platform", RUN_COMPILE_PLATFORMS)

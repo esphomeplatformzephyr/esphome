@@ -62,7 +62,9 @@ def to_code(config: ConfigType) -> None:
     if zephyr_variant().rng_needs_second_core and zephyr_framework_type() != "ncs":
         # On the other core; ENTROPY_GENERATOR would fail to link
         zephyr_entropy_to_code(
-            None, "Use the NCS framework (the default) for a hardware source."
+            None,
+            "Use the NCS framework (the default) for a hardware source.",
+            allow_insecure=True,
         )
     else:
         # random_bytes() uses sys_rand_get(), which requires the entropy subsystem.

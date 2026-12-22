@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Iterator
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,7 +11,7 @@ from esphome.components import stm32
 from esphome.components.stm32.zephyr_variants import stm32c5
 from esphome.components.zephyr import dts_lookup, zephyr_data, zephyr_toolchain_to_code
 from esphome.components.zephyr.const import KEY_PRJ_CONF
-from esphome.const import KEY_CORE
+from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME, KEY_CORE
 from esphome.core import CORE
 from esphome.types import ConfigType
 from tests.unit_tests.components.zephyr.zephyr_state import use_empty_devicetree
@@ -20,7 +21,7 @@ from tests.unit_tests.components.zephyr.zephyr_state import use_empty_devicetree
 def config() -> ConfigType:
     """A validated STM32C5 platform config."""
     CORE.data[KEY_CORE] = {}
-    CORE.config = {}
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
     return stm32.CONFIG_SCHEMA({"variant": "STM32C5", "board": "nucleo_c5a3zg"})
 
 
@@ -28,6 +29,7 @@ def config() -> ConfigType:
 def install() -> Iterator[MagicMock]:
     # The jobs code generation schedules are not run here, so none are scheduled
     with (
+        patch.dict(os.environ),
         patch(
             "esphome.components.zephyr.framework.install_workspace_and_toolchain"
         ) as mock,
@@ -65,6 +67,19 @@ def test_installs_then_runs_base_family_and_variant(
     assert prj_conf["REQUIRES_FULL_LIBCPP"] is True  # family
     assert prj_conf["REBOOT"] is True  # variant
     assert "-DUSE_ZEPHYR" in CORE.build_flags
+
+
+@pytest.mark.usefixtures("board")
+def test_installs_with_the_configured_environment(
+    config: ConfigType, install: MagicMock
+) -> None:
+    CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES] = {"HTTPS_PROXY": "proxy"}
+    seen: list[str | None] = []
+    install.side_effect = lambda: seen.append(os.environ.get("HTTPS_PROXY"))
+
+    asyncio.run(zephyr_toolchain_to_code(config, stm32c5))
+
+    assert seen == ["proxy"]
 
 
 @pytest.mark.usefixtures("board", "install")

@@ -16,7 +16,13 @@ from esphome.components.zephyr.const import (
     KEY_SNIPPET_ROOT,
     KEY_SNIPPETS,
 )
-from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME, KEY_CORE, Toolchain
+from esphome.const import (
+    CONF_COMPILE_PROCESS_LIMIT,
+    CONF_ENVIRONMENT_VARIABLES,
+    CONF_ESPHOME,
+    KEY_CORE,
+    Toolchain,
+)
 from esphome.core import CORE, EsphomeError
 
 
@@ -58,21 +64,61 @@ def _cmd(run: MagicMock) -> list[str]:
 def test_builds_with_sysbuild_in_the_workspace(
     build: MagicMock, tmp_path: Path
 ) -> None:
-    assert run_compile(None, {}) is True
+    assert run_compile(None, CORE.config) is True
 
     cmd = _cmd(build)
     assert "--sysbuild" in cmd
     assert cmd[cmd.index("-b") + 1] == "xiao_stm32c5"
     assert cmd[cmd.index("-d") + 1] == str(tmp_path / "build" / ".west_build")
     assert build.call_args.kwargs["cwd"] == str(tmp_path / "ws")
+    assert build.call_args.kwargs["clean_env"] is True
     env = build.call_args.kwargs["env"]
     assert env["ZEPHYR_BASE"] == str(tmp_path / "ws" / "zephyr")
     assert env["ZEPHYR_SDK_INSTALL_DIR"] == str(Path("/sdk"))
 
 
+@pytest.mark.parametrize(("limit", "expected"), [(None, None), (2, "2")])
+def test_passes_compile_process_limit(
+    build: MagicMock, limit: int | None, expected: str | None
+) -> None:
+    if limit is not None:
+        CORE.config[CONF_ESPHOME][CONF_COMPILE_PROCESS_LIMIT] = limit
+
+    run_compile(None, CORE.config)
+
+    env = build.call_args.kwargs["env"]
+    assert env.get("CMAKE_BUILD_PARALLEL_LEVEL") == expected
+
+
+def test_relative_paths(
+    build: MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """West runs in the workspace, where a relative path names another folder."""
+    monkeypatch.chdir(tmp_path)
+    CORE.build_path = Path("data") / "build"
+    zephyr_data()[KEY_BOARD_ROOT] = Path("data") / "boards"
+    zephyr_data()[KEY_SNIPPET_ROOT] = Path("data") / "snippets"
+    library = Path("data") / "pio_components" / "lib"
+
+    with patch(
+        "esphome.components.zephyr.library.generate_zephyr_modules",
+        return_value=[library],
+    ):
+        run_compile(None, CORE.config)
+
+    cmd = _cmd(build)
+    data = Path.cwd() / "data"
+    assert cmd[cmd.index("-d") + 1] == str(data / "build" / ".west_build")
+    assert str(data / "build" / "zephyr") in cmd
+    assert f"-DBOARD_ROOT={data / 'boards'}" in cmd
+    assert f"-DSNIPPET_ROOT={data / 'snippets'}" in cmd
+    cmake_lists = (data / "build" / "zephyr" / "CMakeLists.txt").read_text()
+    assert (Path.cwd() / library).as_posix() in cmake_lists
+
+
 def test_modules_join_the_cmake_lists(build: MagicMock, tmp_path: Path) -> None:
     """In CMakeLists, not on the command line, where they would hide the libraries."""
-    run_compile(None, {})
+    run_compile(None, CORE.config)
 
     cmake_lists = (tmp_path / "build" / "zephyr" / "CMakeLists.txt").read_text()
     assert (tmp_path / "module").as_posix() in cmake_lists
@@ -85,7 +131,7 @@ def test_board_root_shields_and_snippets(build: MagicMock, tmp_path: Path) -> No
     zephyr_data()[KEY_SHIELD_ROOT] = tmp_path / "shields"
     zephyr_data()[KEY_SNIPPETS] = ["cdc-acm-console"]
 
-    run_compile(None, {})
+    run_compile(None, CORE.config)
 
     cmd = _cmd(build)
     split = cmd.index("--")
@@ -102,7 +148,7 @@ def test_skip_bootloader_builds_only_the_app(build: MagicMock, skip: bool) -> No
     """MCUboot is still configured, which the app's signing needs."""
     CORE.skip_bootloader = skip
 
-    run_compile(None, {})
+    run_compile(None, CORE.config)
 
     cmd = _cmd(build)
     assert ("--domain" in cmd[: cmd.index("--")]) is skip
@@ -111,7 +157,7 @@ def test_skip_bootloader_builds_only_the_app(build: MagicMock, skip: bool) -> No
 def test_fails_with_west(build: MagicMock) -> None:
     build.return_value = False
     with pytest.raises(EsphomeError, match="Zephyr native build failed"):
-        run_compile(None, {})
+        run_compile(None, CORE.config)
 
 
 _COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -142,12 +188,12 @@ def configured(build: MagicMock, tmp_path: Path) -> Iterator[MagicMock]:
             "esphome.components.zephyr.build_zephyr._sdk_revision", return_value=_COMMIT
         ),
     ):
-        run_compile(None, {})
+        run_compile(None, CORE.config)
         yield build
 
 
 def _ran_cmake(run: MagicMock) -> bool:
-    run_compile(None, {})
+    run_compile(None, CORE.config)
     return "--" in _cmd(run)
 
 
@@ -155,7 +201,7 @@ def test_unchanged_build_skips_cmake(configured: MagicMock, tmp_path: Path) -> N
     """Any CMake argument, a snippet or a shield makes west run CMake."""
     assert "--" in _cmd(configured)
 
-    run_compile(None, {})
+    run_compile(None, CORE.config)
 
     build_dir = tmp_path / "build" / ".west_build"
     assert _cmd(configured) == [
@@ -303,7 +349,7 @@ def test_failed_or_interrupted_build_runs_cmake_next(
     west = configured.side_effect
     configured.side_effect = [result]
     with pytest.raises((EsphomeError, KeyboardInterrupt)):
-        run_compile(None, {})
+        run_compile(None, CORE.config)
 
     configured.side_effect = west
     assert _ran_cmake(configured)

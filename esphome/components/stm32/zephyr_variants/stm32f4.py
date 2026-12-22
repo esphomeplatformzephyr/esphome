@@ -121,7 +121,7 @@ def to_code(config: ConfigType) -> None:
     zephyr_add_prj_conf("HWINFO", True)
 
     # F401 and F411 have no RNG; the larger members do
-    zephyr_entropy_to_code(VARIANT.rng_compat)
+    zephyr_entropy_to_code(VARIANT.rng_compat, allow_insecure=True)
 
     if zephyr_data()[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         zephyr_add_sysbuild_conf("BOOTLOADER_MCUBOOT", True)

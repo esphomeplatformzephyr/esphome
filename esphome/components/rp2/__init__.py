@@ -369,6 +369,14 @@ def CONFIG_SCHEMA(config: ConfigType) -> ConfigType:
     return _RP2_SCHEMA(config)
 
 
+def FINAL_VALIDATE_SCHEMA(config: ConfigType) -> None:
+    if not CORE.using_toolchain_zephyr:
+        return
+    from esphome.components.zephyr.framework import validate_environment_variables
+
+    validate_environment_variables(config)
+
+
 @coroutine_with_priority(CoroPriority.PLATFORM)
 async def to_code(config: ConfigType) -> None:
     if CORE.using_toolchain_zephyr:

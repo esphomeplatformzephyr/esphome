@@ -44,7 +44,10 @@ def test_zephyr_adc_channel_node_name_is_hex(
     from esphome.components.zephyr.const import KEY_OVERLAY  # noqa: PLC0415
 
     # The GPIO controllers of P014 and P100
-    edt = FakeEdt([FakeNode(["ioport0"]), FakeNode(["ioport1"])])
+    edt = FakeEdt(
+        [FakeNode(["ioport0"]), FakeNode(["ioport1"])],
+        {"zephyr,entropy": FakeNode(["trng"])},
+    )
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
     generate_main("tests/component_tests/adc/test_adc_zephyr_ra4m1.yaml")
     overlay = "".join(zephyr_data()[KEY_OVERLAY].values())
@@ -91,7 +94,10 @@ def test_silabs_adc_reuses_board_analog_bus(
     from esphome.components.zephyr import dts_lookup  # noqa: PLC0415
     from esphome.components.zephyr.const import KEY_OVERLAY  # noqa: PLC0415
 
-    edt = FakeEdt([FakeNode([f"gpio{port}"]) for port in "abcd"])
+    edt = FakeEdt(
+        [FakeNode([f"gpio{port}"]) for port in "abcd"],
+        {"zephyr,entropy": FakeNode(["se"])},
+    )
     monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
     monkeypatch.setattr(zephyr, "get_silabs_adc0_analog_buses", lambda _: board_buses)
 
