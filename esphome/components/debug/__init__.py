@@ -15,7 +15,6 @@ from esphome.const import (
     CONF_DEVICE,
     CONF_FRAGMENTATION,
     CONF_FREE,
-    CONF_ID,
     CONF_LOOP_TIME,
     PlatformFramework,
 )
@@ -131,8 +130,7 @@ async def to_code(config: ConfigType) -> None:
                 zephyr_add_prj_conf("LOG_BUFFER_SIZE", 4096)
                 zephyr_add_prj_conf("SEGGER_RTT_MODE_BLOCK_IF_FIFO_FULL", True)
                 zephyr_add_prj_conf("PRINTK", True)
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
     cg.add_define("USE_DEBUG")
 
 

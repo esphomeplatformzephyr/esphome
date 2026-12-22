@@ -666,8 +666,7 @@ async def to_code(configs: list[ConfigType]) -> None:
         cg.add_library("SPI", None)
     resolved_zephyr_buses: set[str] = set()
     for spi in configs:
-        var = cg.new_Pvariable(spi[CONF_ID])
-        await cg.register_component(var, spi)
+        var = await cg.new_component(spi)
         # clk_pin is optional on Zephyr (devicetree pinctrl may supply it)
         await cg.add_pin(var.set_clk, spi.get(CONF_CLK_PIN))
         await cg.add_pin(var.set_miso, spi.get(CONF_MISO_PIN))

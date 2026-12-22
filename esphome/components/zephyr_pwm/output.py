@@ -391,14 +391,13 @@ async def to_code(config: ConfigType) -> None:
 
     pin_inverted = pin.get(CONF_INVERTED, False)
     label = _pwm_node_labels()[pwm_block.id]
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         cg.RawExpression(f"DEVICE_DT_GET_OR_NULL(DT_NODELABEL({label}))"),
         channel_id,
         pin_inverted,
         pwm_block.period_ns,
     )
-    await cg.register_component(var, config)
     await output.register_output(var, config)
 
 

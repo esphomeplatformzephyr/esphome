@@ -202,10 +202,7 @@ def test_zephyr_platform_accepted(variant: str) -> None:
 def test_zephyr_to_code(variant: str, dump_option: str) -> None:
     """Zephyr RTOS requires a devicetree partition instead of placing one."""
     _zephyr_core_data(variant)
-    with (
-        patch("esphome.codegen.new_Pvariable"),
-        patch("esphome.codegen.register_component", new=AsyncMock()),
-    ):
+    with patch("esphome.codegen.new_component", new=AsyncMock()):
         asyncio.run(to_code({CONF_ID: ID("coredump", is_declaration=True)}))
 
     prj_conf = zephyr_data()[KEY_PRJ_CONF][""]

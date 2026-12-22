@@ -12,7 +12,6 @@ from esphome.components.zephyr import (
 )
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_MODEL,
     CONF_NAME,
     CONF_POLLING_INTERVAL,
@@ -183,9 +182,7 @@ async def zephyr_to_code(config: ConfigType) -> "MockObj":
     # attribute lists before they're declared.
     await _attr_to_code(config)
 
-    var = cg.new_Pvariable(config[CONF_ID])
-
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     CORE.add_job(_ctx_to_code, config)
 

@@ -2547,12 +2547,12 @@ def test_usb_cdc_acm_zephyr_interface_uses_port_label(
     with (
         patch_board,
         patch("esphome.codegen.new_Pvariable") as new_var,
-        patch("esphome.codegen.register_component", new=AsyncMock()),
+        patch("esphome.codegen.new_component", new=AsyncMock()),
         patch("esphome.codegen.register_parented", new=AsyncMock()),
         patch("esphome.codegen.add"),
     ):
         asyncio.run(to_code(config))
-    args = [str(a) for a in new_var.call_args_list[1].args[1:]]
+    args = [str(a) for a in new_var.call_args.args[1:]]
     assert args == [f"DEVICE_DT_GET_OR_NULL(DT_NODELABEL({label}))"]
     prj_conf = CORE.data[KEY_ZEPHYR]["prj_conf"][""]
     assert "CONFIG_CDC_ACM_DTE_RATE_CALLBACK_SUPPORT" not in prj_conf

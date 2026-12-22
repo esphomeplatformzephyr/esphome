@@ -259,27 +259,27 @@ def loop_wdt_limits_ms() -> tuple[int, int]:
         # 0x68D7A3 ms without system_timer_reinit().
         return 100, 0x68D7A3
     if CORE.is_esp32:
-        from esphome.components.esp32 import effective_task_wdt_timeout_ms
+        from esphome.components.esp32 import (
+            effective_task_wdt_timeout_ms,
+            task_wdt_loop_limits_ms,
+        )
 
         if (wdt_ms := effective_task_wdt_timeout_ms()) == 0:
             # watchdog_timeout: 0s, nothing to feed and nothing caps the sleep
             return NO_LIMIT_MS, NO_LIMIT_MS
-        # 1/5 of the task WDT the firmware gets, sdkconfig override included; esp_task_wdt_reset() takes a
-        # spinlock and walks the task list, so a longer interval saves loop time
-        feed_ms = wdt_ms // 5
-    elif CORE.using_toolchain_zephyr:
+        # The task WDT the firmware gets, sdkconfig override included
+        return task_wdt_loop_limits_ms(wdt_ms)
+    if CORE.using_toolchain_zephyr:
         from esphome.components.zephyr import zephyr_watchdog_timeout_ms
 
         if (wdt_ms := zephyr_watchdog_timeout_ms()) == 0:
             # watchdog_timeout: 0, nothing to feed and nothing caps the sleep
             return NO_LIMIT_MS, NO_LIMIT_MS
         feed_ms = wdt_ms // 5
-    elif CORE.is_bk72xx:
-        # LibreTiny sets the HW WDT to 10 s and the BDK busy-waits 200 us per reload, see WCMD_RELOAD_PERIOD:
-        # https://github.com/libretiny-eu/framework-beken-bdk/blob/44800e7451ea30fbcbd3bb6e905315de59349fee/beken378/driver/wdt/wdt.c#L75-L87
-        feed_ms = 2000
-    else:
-        feed_ms = 300
+        return feed_ms, 2 * feed_ms
+    # LibreTiny sets the BK72xx HW WDT to 10 s and the BDK busy-waits 200 us per reload, see WCMD_RELOAD_PERIOD:
+    # https://github.com/libretiny-eu/framework-beken-bdk/blob/44800e7451ea30fbcbd3bb6e905315de59349fee/beken378/driver/wdt/wdt.c#L75-L87
+    feed_ms = 2000 if CORE.is_bk72xx else 300
     if CORE.is_host:
         # No watchdog on host, so nothing caps the sleep
         return feed_ms, NO_LIMIT_MS
@@ -899,6 +899,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add_global(cg.RawStatement("#ifndef __PICOLIBC__"))
     cg.add_global(cg.RawExpression("using std::isnan"))
     cg.add_global(cg.RawStatement("#endif"))
+    # picolibc's stdlib.h only declares int abs(int), so an unqualified abs() on a
+    # float in a lambda would silently truncate. Pull in the std:: overloads.
+    cg.add_global(cg.RawExpression("using std::abs"))
     cg.add_global(cg.RawExpression("using std::min"))
     cg.add_global(cg.RawExpression("using std::max"))
 

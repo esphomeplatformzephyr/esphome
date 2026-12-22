@@ -21,7 +21,7 @@ from esphome.components.zephyr.const import (
 )
 from esphome.components.zephyr.variants import variant_value
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, Framework
+from esphome.const import Framework
 from esphome.core import CORE, CoroPriority, coroutine_with_priority
 from esphome.types import ConfigType
 
@@ -129,8 +129,7 @@ async def to_code(config: ConfigType) -> None:
         }};
         """
     )
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
 
 
 async def _zephyr_to_code(config: ConfigType) -> None:
@@ -142,5 +141,4 @@ async def _zephyr_to_code(config: ConfigType) -> None:
     else:
         zephyr_add_prj_conf("DEBUG_COREDUMP_MEMORY_DUMP_THREADS", True)
     zephyr_require_partition("coredump_partition", DOMAIN)
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
