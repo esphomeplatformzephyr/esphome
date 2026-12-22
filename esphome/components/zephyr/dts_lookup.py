@@ -18,8 +18,8 @@ import zlib
 
 import yaml
 
-from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
+from esphome.core.config import environment_variables
 from esphome.helpers import write_file
 
 from . import zephyr_variant
@@ -114,7 +114,7 @@ def devicetree_zip(platform: str, framework_type: str, version: str) -> Path:
 def _stock_zip() -> Path | None:
     """The stored devicetrees for this build's Zephyr version, or None. They hold
     for an unchanged Zephyr only, which reads many settings from the environment."""
-    if CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]:
+    if environment_variables():
         return None
     manifest, _ = build_workspace()
     path = devicetree_zip(
